@@ -1,19 +1,19 @@
-const SHEET_NAME = 'Лист1';
-const SECRET = 'мой-секрет-123'; // тот же ключ, что на странице
+const SHEET_NAME = 'Р›РёСЃС‚1';
+const SECRET = 'РјРѕР№-СЃРµРєСЂРµС‚-123'; // С‚РѕС‚ Р¶Рµ РєР»СЋС‡, С‡С‚Рѕ РЅР° СЃС‚СЂР°РЅРёС†Рµ
 
 function doGet() {
-  return ContentService.createTextOutput('Сканер работает');
+  return ContentService.createTextOutput('РЎРєР°РЅРµСЂ СЂР°Р±РѕС‚Р°РµС‚');
 }
 
 function doPost(e) {
   try {
     const data = JSON.parse(e.postData.contents);
-    if (data.secret !== SECRET) throw new Error('Неверный ключ');
+    if (data.secret !== SECRET) throw new Error('РќРµРІРµСЂРЅС‹Р№ РєР»СЋС‡');
 
     const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME);
     const row = sheet.getLastRow() + 1;
 
-    // B — время скана (с телефона), C — тип, D — код, E — формат, F — текст
+    // B вЂ” РІСЂРµРјСЏ СЃРєР°РЅР° (СЃ С‚РµР»РµС„РѕРЅР°), C вЂ” С‚РёРї, D вЂ” РєРѕРґ, E вЂ” С„РѕСЂРјР°С‚, F вЂ” С‚РµРєСЃС‚
     sheet.getRange(row, 2).setValue(data.scannedAt || new Date());
     sheet.getRange(row, 3).setValue(data.kind || '');
     sheet.getRange(row, 4).setValue(data.code || '');
