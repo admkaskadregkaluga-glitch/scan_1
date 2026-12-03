@@ -23,10 +23,10 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const url = e.request.url;
 
-  // Çàïðîñû â Apps Script íèêîãäà íå êåøèðóåì — îíè â î÷åðåäü íà ñòðàíèöå
+  // Ð—Ð°Ð¿Ñ€Ð¾ÑÑ‹ Ð² Apps Script Ð½Ð¸ÐºÐ¾Ð³Ð´Ð° Ð½Ðµ ÐºÐµÑˆÐ¸Ñ€ÑƒÐµÐ¼ â€” Ð¾Ð½Ð¸ Ð² Ð¾Ñ‡ÐµÑ€ÐµÐ´ÑŒ Ð½Ð° ÑÑ‚Ñ€Ð°Ð½Ð¸Ñ†Ðµ
   if (url.includes('script.google.com')) return;
 
-  // Ñòðàòåãèÿ: ñíà÷àëà êåø, ïîòîì ñåòü (îáíîâëÿÿ êåø íà ôîíå)
+  // Ð¡Ñ‚Ñ€Ð°Ñ‚ÐµÐ³Ð¸Ñ: ÑÐ½Ð°Ñ‡Ð°Ð»Ð° ÐºÐµÑˆ, Ð¿Ð¾Ñ‚Ð¾Ð¼ ÑÐµÑ‚ÑŒ (Ð¾Ð±Ð½Ð¾Ð²Ð»ÑÑ ÐºÐµÑˆ Ð½Ð° Ñ„Ð¾Ð½Ðµ)
   e.respondWith(
     caches.match(e.request).then(cached => {
       const fetchPromise = fetch(e.request).then(res => {
