@@ -100,47 +100,45 @@ function flushQueue() {
 async function toggleScanner() {
   if (scanning) { stopScanner(); return; }
 
-  const video = document.getElementById('video');
-  try {
-    videoStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'environment' }
-    });
-    video.srcObject = videoStream;
-    await video.play();
-  } catch (err) {
-    setStatus('Нет доступа к камере. Разрешите её в настройках браузера.');
-    return;
-  }
-
   document.getElementById('scannerBox').style.display = 'block';
   document.getElementById('camBtn').textContent = '✖ Остановить камеру';
   scanning = true;
   setStatus('Ищу код…');
 
-  codeReader.decodeFromVideoElement(video, function(result) {
-    if (result && scanning) {
-      const code = result.getText();
-      const format = result.getBarcodeFormat().toString();
-      stopScanner();
-      setResult(code + '  (' + format + ')');
-      setStatus('Отправляю…');
-      enqueue(makeEntry('code', { code: code, format: format }));
-    }
-  });
+  const hints = new Map();
+  hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+
+  try {
+    await codeReader.decodeFromConstraints(
+      { video: { facingMode: 'environment', width: { ideal: 1280 } } },
+      'video',
+      function(result) {
+        if (result && scanning) {
+          const code = result.getText();
+          const format = result.getBarcodeFormat().toString();
+          stopScanner();
+          setResult(code + '  (' + format + ')');
+          setStatus('Отправляю…');
+          enqueue(makeEntry('code', { code: code, format: format }));
+        }
+      },
+      hints
+    );
+  } catch (err) {
+    setStatus('Нет доступа к камере. Разрешите её в настройках браузера.');
+    stopScanner();
+  }
 }
 
 function stopScanner() {
   scanning = false;
   try { codeReader.reset(); } catch (e) {}
-  if (videoStream) {
-    videoStream.getTracks().forEach(function(t) { t.stop(); });
-    videoStream = null;
-  }
-  const video = document.getElementById('video');
-  video.srcObject = null;
   document.getElementById('scannerBox').style.display = 'none';
   document.getElementById('camBtn').textContent = '📷 Штрихкод / QR';
 }
+
+
+
 
 function handleText(input) {
   const file = input.files[0];
