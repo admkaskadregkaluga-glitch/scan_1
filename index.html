@@ -82,4 +82,88 @@ function flushQueue() {
     if (answer.indexOf('OK') === 0) {
       q.shift();
       writeQueue(q);
-      setStatus('Отправлено ✅' + (q.length
+      setStatus('Отправлено ✅' + (q.length ? ' (в очереди ещё: ' + q.length + ')' : ''));
+      if (q.length) flushQueue();
+    } else if (answer.indexOf('ERR:') === 0) {
+      q.shift();
+      writeQueue(q);
+      setStatus('Сервер отказал: ' + answer);
+    } else {
+      setStatus('Ответ сервера не распознан, запись осталась в очереди.');
+    }
+  })
+  .catch(function() {
+    setStatus('Нет сети — запись осталась в очереди.');
+  });
+}
+
+async function toggleScanner() {
+  if (scanning) { stopScanner(); return; }
+
+  const video = document.getElementById('video');
+  try {
+    videoStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment' }
+    });
+    video.srcObject = videoStream;
+    await video.play();
+  } catch (err) {
+    setStatus('Нет доступа к камере. Разрешите её в настройках браузера.');
+    return;
+  }
+
+  document.getElementById('scannerBox').style.display = 'block';
+  document.getElementById('camBtn').textContent = '✖ Остановить камеру';
+  scanning = true;
+  setStatus('Ищу код…');
+
+  codeReader.decodeFromVideoElement(video, function(result) {
+    if (result && scanning) {
+      const code = result.getText();
+      const format = result.getBarcodeFormat().toString();
+      stopScanner();
+      setResult(code + '  (' + format + ')');
+      setStatus('Отправляю…');
+      enqueue(makeEntry('code', { code: code, format: format }));
+    }
+  });
+}
+
+function stopScanner() {
+  scanning = false;
+  try { codeReader.reset(); } catch (e) {}
+  if (videoStream) {
+    videoStream.getTracks().forEach(function(t) { t.stop(); });
+    videoStream = null;
+  }
+  const video = document.getElementById('video');
+  video.srcObject = null;
+  document.getElementById('scannerBox').style.display = 'none';
+  document.getElementById('camBtn').textContent = '📷 Штрихкод / QR';
+}
+
+function handleText(input) {
+  const file = input.files[0];
+  if (!file) return;
+  setStatus('Распознаю… (первый раз загрузка занимает до 20 секунд)');
+  Tesseract.recognize(file, 'rus+eng', { logger: function(m) {
+    if (m.status === 'recognizing text') setStatus('Распознаю… ' + Math.round(m.progress * 100) + '%');
+  }}).then(function(res) {
+    const text = (res.data.text || '').trim();
+    if (!text) { setStatus('Текст не распознан — снимите крупнее и чётче.'); return; }
+    setResult(text);
+    setStatus('Отправляю…');
+    enqueue(makeEntry('text', { text: text }));
+    input.value = '';
+  }).catch(function() {
+    setStatus('Ошибка OCR. Проверьте интернет при первом запуске.');
+    input.value = '';
+  });
+}
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js');
+}
+</script>
+</body>
+</html>
