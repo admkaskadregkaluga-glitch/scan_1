@@ -1,4 +1,4 @@
-const CACHE = 'scanner-v1';
+const CACHE = 'scanner-v2';
 const ASSETS = [
   './',
   './index.html',
