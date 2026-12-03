@@ -21,24 +21,24 @@
   </style>
 </head>
 <body>
-  <h3>Сканер: коды и текст</h3>
+  <h3>РЎРєР°РЅРµСЂ: РєРѕРґС‹ Рё С‚РµРєСЃС‚</h3>
 
-  <button onclick="document.getElementById('camCode').click()">?? Штрихкод / QR</button>
+  <button onclick="document.getElementById('camCode').click()">рџ“· РЁС‚СЂРёС…РєРѕРґ / QR</button>
   <input type="file" id="camCode" accept="image/*" capture="environment"
          style="display:none" onchange="handleCode(this)">
 
-  <button id="textBtn" onclick="document.getElementById('camText').click()">?? Текст (OCR)</button>
+  <button id="textBtn" onclick="document.getElementById('camText').click()">рџ“ќ РўРµРєСЃС‚ (OCR)</button>
   <input type="file" id="camText" accept="image/*" capture="environment"
          style="display:none" onchange="handleText(this)">
 
   <div id="status"></div>
   <div id="result"></div>
   <div id="queueBadge"></div>
-  <button id="syncBtn" onclick="flushQueue()">? Отправить накопленное</button>
+  <button id="syncBtn" onclick="flushQueue()">в†» РћС‚РїСЂР°РІРёС‚СЊ РЅР°РєРѕРїР»РµРЅРЅРѕРµ</button>
 
 <script>
-const SCRIPT_URL = 'https://script.google.com/macros/s/ВАШ_ID/exec';
-const SECRET_KEY = 'мой-секрет-123';
+const SCRIPT_URL = 'https://script.google.com/macros/s/Р’РђРЁ_ID/exec';
+const SECRET_KEY = 'РјРѕР№-СЃРµРєСЂРµС‚-123';
 const QUEUE_KEY = 'scanner_queue';
 
 const codeReader = new ZXing.BrowserMultiFormatReader();
@@ -47,7 +47,7 @@ let ocrWorker = null;
 const setStatus = msg => document.getElementById('status').textContent = msg;
 const setResult = txt => document.getElementById('result').textContent = txt;
 
-// ===== Очередь отправки =====
+// ===== РћС‡РµСЂРµРґСЊ РѕС‚РїСЂР°РІРєРё =====
 function readQueue() {
   try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); }
   catch (e) { return []; }
@@ -59,7 +59,7 @@ function writeQueue(q) {
 function updateQueueBadge() {
   const n = readQueue().length;
   document.getElementById('queueBadge').textContent =
-    n ? '? Не отправлено: ' + n : '';
+    n ? 'вЏі РќРµ РѕС‚РїСЂР°РІР»РµРЅРѕ: ' + n : '';
 }
 function enqueue(entry) {
   const q = readQueue();
@@ -80,18 +80,18 @@ function flushQueue() {
   .then(function() {
     q.shift();
     writeQueue(q);
-    setStatus('Очередь: отправлено ?');
+    setStatus('РћС‡РµСЂРµРґСЊ: РѕС‚РїСЂР°РІР»РµРЅРѕ вњ…');
     flushQueue();
   })
   .catch(function() {
-    updateQueueBadge(); // не отправилось — ждём сеть
+    updateQueueBadge(); // РЅРµ РѕС‚РїСЂР°РІРёР»РѕСЃСЊ вЂ” Р¶РґС‘Рј СЃРµС‚СЊ
   });
 }
 window.addEventListener('online', flushQueue);
 window.addEventListener('load', flushQueue);
 updateQueueBadge();
 
-// ===== Запись =====
+// ===== Р—Р°РїРёСЃСЊ =====
 function makeEntry(kind, extra) {
   return Object.assign({
     secret: SECRET_KEY,
@@ -102,11 +102,11 @@ function makeEntry(kind, extra) {
   }, extra || {});
 }
 
-// ===== Штрихкоды =====
+// ===== РЁС‚СЂРёС…РєРѕРґС‹ =====
 async function handleCode(input) {
   const file = input.files[0];
   if (!file) return;
-  setStatus('Ищу код на снимке…');
+  setStatus('РС‰Сѓ РєРѕРґ РЅР° СЃРЅРёРјРєРµвЂ¦');
   setResult('');
   const fr = new FileReader();
   fr.onload = async function(e) {
@@ -119,22 +119,22 @@ async function handleCode(input) {
       try { codeReader.reset(); } catch (x) {}
 
       setResult(code + '  (' + format + ')');
-      setStatus('Отправляю…');
+      setStatus('РћС‚РїСЂР°РІР»СЏСЋвЂ¦');
       enqueue(makeEntry('code', { code: code, format: format }));
       input.value = '';
     } catch (err) {
-      setStatus('Код не найден. Снимите ближе и ровнее.');
+      setStatus('РљРѕРґ РЅРµ РЅР°Р№РґРµРЅ. РЎРЅРёРјРёС‚Рµ Р±Р»РёР¶Рµ Рё СЂРѕРІРЅРµРµ.');
       input.value = '';
     }
   };
   fr.readAsDataURL(file);
 }
 
-// ===== Текст (OCR) =====
+// ===== РўРµРєСЃС‚ (OCR) =====
 async function handleText(input) {
   const file = input.files[0];
   if (!file) return;
-  setStatus('Распознаю текст… (первый раз — до 10 секунд)');
+  setStatus('Р Р°СЃРїРѕР·РЅР°СЋ С‚РµРєСЃС‚вЂ¦ (РїРµСЂРІС‹Р№ СЂР°Р· вЂ” РґРѕ 10 СЃРµРєСѓРЅРґ)');
   setResult('');
   const fr = new FileReader();
   fr.onload = async function(e) {
@@ -145,16 +145,16 @@ async function handleText(input) {
       const text = (data.text || '').trim();
       dataUrl = null; fr.result = null;
       if (!text) {
-        setStatus('Текст не распознан. Нужно больше света и контраста.');
+        setStatus('РўРµРєСЃС‚ РЅРµ СЂР°СЃРїРѕР·РЅР°РЅ. РќСѓР¶РЅРѕ Р±РѕР»СЊС€Рµ СЃРІРµС‚Р° Рё РєРѕРЅС‚СЂР°СЃС‚Р°.');
         input.value = '';
         return;
       }
       setResult(text);
-      setStatus('Отправляю…');
+      setStatus('РћС‚РїСЂР°РІР»СЏСЋвЂ¦');
       enqueue(makeEntry('text', { text: text }));
       input.value = '';
     } catch (err) {
-      setStatus('Ошибка OCR: ' + err.message);
+      setStatus('РћС€РёР±РєР° OCR: ' + err.message);
       input.value = '';
     }
   };
