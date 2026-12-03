@@ -23,9 +23,11 @@
 <body>
   <h3>Сканер: коды и текст</h3>
 
-  <button onclick="document.getElementById('camCode').click()">📷 Штрихкод / QR</button>
-  <input type="file" id="camCode" accept="image/*" capture="environment"
-         style="display:none" onchange="handleCode(this)">
+  <button id="camBtn" onclick="toggleScanner()">📷 Штрихкод / QR</button>
+  <div id="scannerBox" style="display:none">
+    <video id="video" style="width:100%; border-radius:10px; margin-top:8px;"></video>
+    <p style="text-align:center; color:#555; margin:6px 0;">Наведите камеру на код</p>
+  </div>
 
   <button id="textBtn" onclick="document.getElementById('camText').click()">📝 Текст (OCR)</button>
   <input type="file" id="camText" accept="image/*" capture="environment"
@@ -37,6 +39,7 @@
   <button id="syncBtn" onclick="flushQueue()">↻ Отправить накопленное</button>
 
 <script>
+const codeReader = new ZXing.BrowserMultiFormatReader();
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz4KiJWQ2BNRBY1CisOLys0KVd69wipnaWw3o4-TKgnf2adMblMi1iEtLpHcNA2G22vFA/exec';
 const SECRET_KEY = 'мой-секрет-123';
 const QUEUE_KEY = 'scanner_queue';
@@ -109,32 +112,55 @@ function makeEntry(kind, extra) {
 }
 
 // ===== Штрихкоды =====
-async function handleCode(input) {
-  const file = input.files[0];
-  if (!file) return;
-  setStatus('Ищу код на снимке…');
-  setResult('');
-  const fr = new FileReader();
-  fr.onload = async function(e) {
-    let dataUrl = e.target.result;
-    try {
-      const result = await codeReader.decodeFromImageUrl(dataUrl);
+let scanning = false;
+let videoStream = null;
+
+async function toggleScanner() {
+  if (scanning) { stopScanner(); return; }
+
+  const video = document.getElementById('video');
+  try {
+    videoStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment' }
+    });
+    video.srcObject = videoStream;
+    await video.play();
+  } catch (err) {
+    setStatus('Нет доступа к камере. Разрешите её в настройках браузера.');
+    return;
+  }
+
+  document.getElementById('scannerBox').style.display = 'block';
+  document.getElementById('camBtn').textContent = '✖ Остановить камеру';
+  scanning = true;
+  setStatus('Ищу код…');
+
+  codeReader.decodeFromVideoElement(video, function(result, err) {
+    if (result && scanning) {
       const code = result.getText();
       const format = result.getBarcodeFormat().toString();
-      dataUrl = null; fr.result = null;
-      try { codeReader.reset(); } catch (x) {}
-
+      stopScanner();
       setResult(code + '  (' + format + ')');
       setStatus('Отправляю…');
       enqueue(makeEntry('code', { code: code, format: format }));
-      input.value = '';
-    } catch (err) {
-      setStatus('Код не найден. Снимите ближе и ровнее.');
-      input.value = '';
     }
-  };
-  fr.readAsDataURL(file);
+    // err в режиме живого сканирования приходит постоянно, пока код не найден — игнорируем
+  });
 }
+
+function stopScanner() {
+  scanning = false;
+  try { codeReader.reset(); } catch (e) {}
+  if (videoStream) {
+    videoStream.getTracks().forEach(function(t) { t.stop(); });
+    videoStream = null;
+  }
+  const video = document.getElementById('video');
+  video.srcObject = null;
+  document.getElementById('scannerBox').style.display = 'none';
+  document.getElementById('camBtn').textContent = '📷 Штрихкод / QR';
+}
+
 
 // ===== Текст (OCR) =====
 async function handleText(input) {
