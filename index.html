@@ -73,20 +73,26 @@ function flushQueue() {
   const entry = q[0];
   fetch(SCRIPT_URL, {
     method: 'POST',
-    mode: 'no-cors',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify(entry)
   })
-  .then(function() {
-    q.shift();
-    writeQueue(q);
-    setStatus('Очередь: отправлено ✅');
-    flushQueue();
+  .then(function(res) { return res.text(); })
+  .then(function(answer) {
+    if (answer.indexOf('OK') === 0) {
+      q.shift();
+      writeQueue(q);
+      setStatus('Отправлено ✅' + (q.length ? ' (в очереди ещё: ' + q.length + ')' : ''));
+      flushQueue();
+    } else {
+      // Сервер ответил ошибкой — запись остаётся в очереди
+      setStatus('Сервер вернул ошибку: ' + answer + '. Повторите позже.');
+    }
   })
-  .catch(function() {
-    updateQueueBadge(); // не отправилось — ждём сеть
+  .catch(function(err) {
+    setStatus('Нет сети — запись осталась в очереди.');
   });
 }
+
 window.addEventListener('online', flushQueue);
 window.addEventListener('load', flushQueue);
 updateQueueBadge();
