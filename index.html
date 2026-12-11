@@ -13,6 +13,14 @@
            font-size: 17px; border: 0; border-radius: 10px; background: #1a73e8; color: #fff; }
   #result { font-weight: bold; word-break: break-all; margin: 10px 0; }
   #status { color: #555; min-height: 20px; }
+  .rowItem { border:1px solid #ddd; border-radius:8px; margin-bottom:8px; overflow:hidden; }
+  .rowHead { padding:12px; font-size:16px; cursor:pointer; background:#f6f8fa; }
+  .rowHead::after { content:' ▾'; color:#888; }
+  .rowItem.open .rowHead::after { content:' ▴'; }
+  .rowBody { display:none; padding:10px 12px; border-top:1px solid #eee; font-size:14px; }
+  .rowItem.open .rowBody { display:block; }
+  .rowBody div { margin:4px 0; }
+  .rowBody b { color:#555; font-weight:600; }
 </style>
 </head>
 <body>
@@ -28,140 +36,201 @@
   </div>
   <div id="result"></div>
   <div id="status"></div>
-
+  <button onclick="openRowsList()">📋 Записи</button>
+  <div id="rowsBox" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%;
+     background:rgba(0,0,0,.4); z-index:200; overflow-y:auto;">
+  <div style="background:#fff; min-height:100%; padding:16px; box-sizing:border-box;">
+    <button style="background:#888; margin-bottom:10px;" onclick="closeRowsList()">Закрыть</button>
+    <div id="rowsMsg" style="font-size:13px; color:#555; margin-bottom:6px;"></div>
+    <div id="rowsList"></div>
+  </div>
+</div>
 <script>
-const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz4KiJWQ2BNRBY1CisOLys0KVd69wipnaWw3o4-TKgnf2adMblMi1iEtLpHcNA2G22vFA/exec';
-const SECRET_KEY = 'мой-секрет-123';
+  const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz4KiJWQ2BNRBY1CisOLys0KVd69wipnaWw3o4-TKgnf2adMblMi1iEtLpHcNA2G22vFA/exec';
+  const SECRET_KEY = 'мой-секрет-123';
 
-const codeReader = new ZXing.BrowserMultiFormatReader();
-let scanning = false;
-let videoStream = null;
+  const codeReader = new ZXing.BrowserMultiFormatReader();
+  let scanning = false;
+  let videoStream = null;
 
-function setStatus(msg) {
-  document.getElementById('status').textContent = msg;
-}
-function setResult(msg) {
-  document.getElementById('result').textContent = msg;
-}
-
-function makeEntry(kind, data) {
-  return Object.assign({
-    id: Date.now() + '-' + Math.random().toString(36).slice(2, 8),
-    secret: SECRET_KEY,
-    kind: kind,
-    scannedAt: new Date().toISOString()
-  }, data);
-}
-
-function readQueue() {
-  try { return JSON.parse(localStorage.getItem('scanQueue') || '[]'); }
-  catch (e) { return []; }
-}
-function writeQueue(q) {
-  localStorage.setItem('scanQueue', JSON.stringify(q));
-}
-function enqueue(entry) {
-  const q = readQueue();
-  q.push(entry);
-  writeQueue(q);
-  setStatus('В очереди: ' + q.length);
-  flushQueue();
-}
-
-function flushQueue() {
-  const q = readQueue();
-  if (!q.length) return;
-  const entry = q[0];
-  fetch(SCRIPT_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(entry)
-  })
-  .then(function(res) { return res.text(); })
-  .then(function(answer) {
-    if (answer.indexOf('OK') === 0) {
-      q.shift();
-      writeQueue(q);
-      setStatus('Отправлено ✅' + (q.length ? ' (в очереди ещё: ' + q.length + ')' : ''));
-      if (q.length) flushQueue();
-    } else if (answer.indexOf('ERR:') === 0) {
-      q.shift();
-      writeQueue(q);
-      setStatus('Сервер отказал: ' + answer);
-    } else {
-      setStatus('Ответ сервера не распознан, запись осталась в очереди.');
-    }
-  })
-  .catch(function() {
-    setStatus('Нет сети — запись осталась в очереди.');
-  });
-}
-
-async function toggleScanner() {
-  if (scanning) { stopScanner(); return; }
-
-  document.getElementById('scannerBox').style.display = 'block';
-  document.getElementById('camBtn').textContent = '✖ Остановить камеру';
-  scanning = true;
-  setStatus('Ищу код…');
-
-  const hints = new Map();
-  hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
-
-  try {
-    await codeReader.decodeFromConstraints(
-      { video: { facingMode: 'environment', width: { ideal: 1280 } } },
-      'video',
-      function(result) {
-        if (result && scanning) {
-          const code = result.getText();
-          const format = result.getBarcodeFormat().toString();
-          stopScanner();
-          setResult(code + '  (' + format + ')');
-          setStatus('Отправляю…');
-          enqueue(makeEntry('code', { code: code, format: format }));
-        }
-      },
-      hints
-    );
-  } catch (err) {
-    setStatus('Нет доступа к камере. Разрешите её в настройках браузера.');
-    stopScanner();
+  function setStatus(msg) {
+    document.getElementById('status').textContent = msg;
   }
-}
+  function setResult(msg) {
+    document.getElementById('result').textContent = msg;
+  }
 
-function stopScanner() {
-  scanning = false;
-  try { codeReader.reset(); } catch (e) {}
-  document.getElementById('scannerBox').style.display = 'none';
-  document.getElementById('camBtn').textContent = '📷 Штрихкод / QR';
-}
+  function makeEntry(kind, data) {
+    return Object.assign({
+      id: Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+      secret: SECRET_KEY,
+      kind: kind,
+      scannedAt: new Date().toISOString()
+    }, data);
+  }
 
+  function readQueue() {
+    try { return JSON.parse(localStorage.getItem('scanQueue') || '[]'); }
+    catch (e) { return []; }
+  }
+  function writeQueue(q) {
+    localStorage.setItem('scanQueue', JSON.stringify(q));
+  }
+  function enqueue(entry) {
+    const q = readQueue();
+    q.push(entry);
+    writeQueue(q);
+    setStatus('В очереди: ' + q.length);
+    flushQueue();
+  }
 
+  function flushQueue() {
+    const q = readQueue();
+    if (!q.length) return;
+    const entry = q[0];
+    fetch(SCRIPT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(entry)
+    })
+    .then(function(res) { return res.text(); })
+    .then(function(answer) {
+      if (answer.indexOf('OK') === 0) {
+        q.shift();
+        writeQueue(q);
+        setStatus('Отправлено ✅' + (q.length ? ' (в очереди ещё: ' + q.length + ')' : ''));
+        if (q.length) flushQueue();
+      } else if (answer.indexOf('ERR:') === 0) {
+        q.shift();
+        writeQueue(q);
+        setStatus('Сервер отказал: ' + answer);
+      } else {
+        setStatus('Ответ сервера не распознан, запись осталась в очереди.');
+      }
+    })
+    .catch(function() {
+      setStatus('Нет сети — запись осталась в очереди.');
+    });
+  }
 
+  async function toggleScanner() {
+    if (scanning) { stopScanner(); return; }
 
-function handleText(input) {
-  const file = input.files[0];
-  if (!file) return;
-  setStatus('Распознаю… (первый раз загрузка занимает до 20 секунд)');
-  Tesseract.recognize(file, 'rus+eng', { logger: function(m) {
-    if (m.status === 'recognizing text') setStatus('Распознаю… ' + Math.round(m.progress * 100) + '%');
-  }}).then(function(res) {
-    const text = (res.data.text || '').trim();
-    if (!text) { setStatus('Текст не распознан — снимите крупнее и чётче.'); return; }
-    setResult(text);
-    setStatus('Отправляю…');
-    enqueue(makeEntry('text', { text: text }));
-    input.value = '';
-  }).catch(function() {
-    setStatus('Ошибка OCR. Проверьте интернет при первом запуске.');
-    input.value = '';
-  });
-}
+    document.getElementById('scannerBox').style.display = 'block';
+    document.getElementById('camBtn').textContent = '✖ Остановить камеру';
+    scanning = true;
+    setStatus('Ищу код…');
 
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js');
-}
+    const hints = new Map();
+    hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+
+    try {
+      await codeReader.decodeFromConstraints(
+        { video: { facingMode: 'environment', width: { ideal: 1280 } } },
+        'video',
+        function(result) {
+          if (result && scanning) {
+            const code = result.getText();
+            const format = result.getBarcodeFormat().toString();
+            stopScanner();
+            setResult(code + '  (' + format + ')');
+            setStatus('Отправляю…');
+            enqueue(makeEntry('code', { code: code, format: format }));
+          }
+        },
+        hints
+      );
+    } catch (err) {
+      setStatus('Нет доступа к камере. Разрешите её в настройках браузера.');
+      stopScanner();
+    }
+  }
+
+  function stopScanner() {
+    scanning = false;
+    try { codeReader.reset(); } catch (e) {}
+    document.getElementById('scannerBox').style.display = 'none';
+    document.getElementById('camBtn').textContent = '📷 Штрихкод / QR';
+  }
+
+  function handleText(input) {
+    const file = input.files[0];
+    if (!file) return;
+    setStatus('Распознаю… (первый раз загрузка занимает до 20 секунд)');
+    Tesseract.recognize(file, 'rus+eng', { logger: function(m) {
+      if (m.status === 'recognizing text') setStatus('Распознаю… ' + Math.round(m.progress * 100) + '%');
+    }}).then(function(res) {
+      const text = (res.data.text || '').trim();
+      if (!text) { setStatus('Текст не распознан — снимите крупнее и чётче.'); return; }
+      setResult(text);
+      setStatus('Отправляю…');
+      enqueue(makeEntry('text', { text: text }));
+      input.value = '';
+    }).catch(function() {
+      setStatus('Ошибка OCR. Проверьте интернет при первом запуске.');
+      input.value = '';
+    });
+  }
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js');
+  }
+  const ROW_LABELS = ['B', 'C', 'D', 'E', 'F']; // подписи 5 столбцов деталей
+
+  function openRowsList() {
+    document.getElementById('rowsBox').style.display = 'block';
+    loadRows();
+  }
+  function closeRowsList() {
+    document.getElementById('rowsBox').style.display = 'none';
+  }
+
+  async function loadRows() {
+    const msg = document.getElementById('rowsMsg');
+    const list = document.getElementById('rowsList');
+    msg.textContent = 'Загрузка…';
+    list.innerHTML = '';
+
+    try {
+      const url = SCRIPT_URL + '?action=rows&secret=' + encodeURIComponent(SECRET_KEY);
+      const rows = await fetch(url).then(r => r.json());
+
+      if (!rows.length) { msg.textContent = 'Записей пока нет'; return; }
+      msg.textContent = 'Записей: ' + rows.length;
+
+      rows.forEach(function(r) {
+        const item = document.createElement('div');
+        item.className = 'rowItem';
+
+        const head = document.createElement('div');
+        head.className = 'rowHead';
+        head.textContent = String(r.a).trim() || '(без названия)';
+
+        const body = document.createElement('div');
+        body.className = 'rowBody';
+        ['b','c','d','e','f'].forEach(function(k, i) {
+          const line = document.createElement('div');
+          const b = document.createElement('b');
+          b.textContent = ROW_LABELS[i] + ': ';
+          line.appendChild(b);
+          line.appendChild(document.createTextNode(String(r[k] === undefined ? '' : r[k])));
+          body.appendChild(line);
+        });
+
+        head.addEventListener('click', function() {
+          const wasOpen = item.classList.contains('open');
+          list.querySelectorAll('.rowItem.open').forEach(function(x) { x.classList.remove('open'); });
+          if (!wasOpen) item.classList.add('open');
+        });
+
+        item.appendChild(head);
+        item.appendChild(body);
+        list.appendChild(item);
+      });
+    } catch (e) {
+      msg.textContent = 'Не удалось загрузить: нет сети или ошибка сервера';
+    }
+  }
 </script>
 </body>
 </html>
