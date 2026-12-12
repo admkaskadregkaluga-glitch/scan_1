@@ -241,7 +241,29 @@
   }
 
   // --- Список записей ---
-  const ROW_LABELS = ['B', 'C', 'D', 'E', 'F']; // подписи 5 столбцов деталей
+  // детали записи: столбцы B–L
+  const DETAIL_KEYS = ['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'];
+  const ROW_LABELS = ['B', 'C', 'D', 'E', 'F',
+    'G (СИП)', 'H (Тип)', 'I (Штрихкод)', 'J (Пломба)', 'K (Геолокация)', 'L (Примечание)'];
+
+  function fillDetails(box, r) {
+    box.innerHTML = '';
+    DETAIL_KEYS.forEach(function(k, i) {
+      const line = document.createElement('div');
+      const b = document.createElement('b');
+      b.textContent = ROW_LABELS[i] + ': ';
+      line.appendChild(b);
+      line.appendChild(document.createTextNode(String(r[k] === undefined || r[k] === null ? '' : r[k])));
+      box.appendChild(line);
+    });
+  }
+
+  // запись считается заполненной, если в любом из столбцов G–L есть значение
+  function isFilled(r) {
+    return ['g', 'h', 'i', 'j', 'k', 'l'].some(function(k) {
+      return r[k] !== undefined && r[k] !== null && String(r[k]).trim() !== '';
+    });
+  }
 
   function openRowsList() {
     document.getElementById('rowsBox').style.display = 'block';
@@ -264,11 +286,14 @@
 
       if (!rows.length) { msg.textContent = 'Записей пока нет'; return; }
       msg.textContent = 'Записей: ' + rows.length;
+      if (!('l' in rows[0])) {
+        msg.textContent += ' ⚠️ Сервер отдаёт данные не до столбца L — обновите doGet в Apps Script и опубликуйте новую версию.';
+      }
 
       rows.forEach(function(r) {
         rowsCache[r.n] = r;
         const item = document.createElement('div');
-        item.className = 'rowItem';
+        item.className = 'rowItem' + (isFilled(r) ? ' saved' : '');
 
         const head = document.createElement('div');
         head.className = 'rowHead';
@@ -276,14 +301,10 @@
 
         const body = document.createElement('div');
         body.className = 'rowBody';
-        ['b', 'c', 'd', 'e', 'f'].forEach(function(k, i) {
-          const line = document.createElement('div');
-          const b = document.createElement('b');
-          b.textContent = ROW_LABELS[i] + ': ';
-          line.appendChild(b);
-          line.appendChild(document.createTextNode(String(r[k] === undefined ? '' : r[k])));
-          body.appendChild(line);
-        });
+        const details = document.createElement('div');
+        details.id = 'details_' + r.n;
+        fillDetails(details, r);
+        body.appendChild(details);
 
         const editBtn = document.createElement('button');
         editBtn.type = 'button';
@@ -335,7 +356,7 @@
 
       '<label>Штрихкод</label>' +
       '<div class="inline">' +
-        '<input type="text" id="e_code_' + r.n + '" value="' + esc(r.i) + '">' +
+        '<input type="text" id="e_code_' + r.n + '" value="' + esc(r.i) + '" readonly>' +
         '<button type="button" onclick="editScan(' + r.n + ')">📷</button>' +
       '</div>' +
 
@@ -417,10 +438,12 @@
         r.j = payload.plomba; r.k = payload.geo; r.l = payload.note;
       }
       closeEdit(n);
+      const det = document.getElementById('details_' + n);
+      if (det && r) fillDetails(det, r);
       const st = document.getElementById('rowStatus_' + n);
       if (st) {
         st.textContent = 'Сохранено ✓';
-        if (st.parentNode && st.parentNode.parentNode) st.parentNode.parentNode.classList.add('saved'); // строка светло-зелёная
+        if (st.parentNode && st.parentNode.parentNode) st.parentNode.parentNode.classList.toggle('saved', !r || isFilled(r));
       }
       setStatus('');
     } catch (e) {
