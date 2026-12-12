@@ -1,15 +1,22 @@
-const CACHE = 'scanner-v2';
+const CACHE = 'scanner-v3'; // менять при каждом обновлении index.html
+
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './icon-192.png',
-  'https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js',
-  'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js'
+  // адреса должны совпадать с теми, что подключены в index.html
+  'https://unpkg.com/@zxing/library@0.19.3',
+  'https://cdn.jsdelivr.net/npm/tesseract.js@4/dist/tesseract.min.js'
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));
+  // каждый файл кладём отдельно: если одного нет (например, иконки), установка не падает
+  e.waitUntil(
+    caches.open(CACHE).then(c =>
+      Promise.all(ASSETS.map(url => c.add(url).catch(() => {})))
+    )
+  );
   self.skipWaiting();
 });
 
@@ -21,22 +28,23 @@ self.addEventListener('activate', e => {
 });
 
 self.addEventListener('fetch', e => {
-  const url = e.request.url;
+  const req = e.request;
 
-  // Запросы в Apps Script никогда не кешируем — они в очередь на странице
-  if (url.includes('script.google.com')) return;
+  // POST и запросы в Apps Script не трогаем — отправку и очередь ведёт страница
+  if (req.method !== 'GET') return;
+  if (req.url.includes('script.google.com')) return;
 
-  // Стратегия: сначала кеш, потом сеть (обновляя кеш на фоне)
+  // Сначала кеш, потом сеть (с обновлением кеша в фоне)
   e.respondWith(
-    caches.match(e.request).then(cached => {
-      const fetchPromise = fetch(e.request).then(res => {
+    caches.match(req).then(cached => {
+      const network = fetch(req).then(res => {
         if (res && res.status === 200) {
           const copy = res.clone();
-          caches.open(CACHE).then(c => c.put(e.request, copy));
+          caches.open(CACHE).then(c => c.put(req, copy));
         }
         return res;
-      }).catch(() => cached);
-      return cached || fetchPromise;
+      }).catch(() => cached || Response.error());
+      return cached || network;
     })
   );
 });
