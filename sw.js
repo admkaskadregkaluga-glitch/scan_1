@@ -1,10 +1,11 @@
-const CACHE = 'scanner-v3'; // менять при каждом обновлении index.html
+const CACHE = 'scanner-v4'; // менять при каждом обновлении index.html
 
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './icon-192.png',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
   // адреса должны совпадать с теми, что подключены в index.html
   'https://unpkg.com/@zxing/library@0.19.3',
   'https://cdn.jsdelivr.net/npm/tesseract.js@4/dist/tesseract.min.js'
