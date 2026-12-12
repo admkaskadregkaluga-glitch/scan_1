@@ -13,23 +13,33 @@
            font-size: 17px; border: 0; border-radius: 10px; background: #1a73e8; color: #fff; }
   #result { font-weight: bold; word-break: break-all; margin: 10px 0; }
   #status { color: #555; min-height: 20px; }
-  .rowItem { border:1px solid #ddd; border-radius:8px; margin-bottom:8px; overflow:hidden; }
-  .rowHead { padding:12px; font-size:16px; cursor:pointer; background:#f6f8fa; }
-  .rowHead::after { content:' ▾'; color:#888; }
-  .rowItem.open .rowHead::after { content:' ▴'; }
-  .rowBody { display:none; padding:10px 12px; border-top:1px solid #eee; font-size:14px; }
-  .rowItem.open .rowBody { display:block; }
-  .rowBody div { margin:4px 0; }
-  .rowBody b { color:#555; font-weight:600; }
-  .editBtn { margin-top:10px; padding:8px 14px; }
-  .editPanel { display:none; margin-top:10px; padding:10px; border:1px solid #ddd;
-              border-radius:8px; background:#fafafa; }
-  .editPanel label { display:block; font-size:13px; color:#555; margin:8px 0 2px; }
+
+  /* Окно камеры поверх всего, в том числе поверх списка записей */
+  #scannerBox { display: none; position: fixed; top: 0; left: 0; width: 100%;
+                z-index: 300; background: #000; padding: 10px; box-sizing: border-box; }
+  #scannerBox video { width: 100%; border-radius: 10px; }
+  #scannerBox p { text-align: center; color: #ccc; margin: 6px 0; }
+  #scannerBox button { background: #d93025; margin: 6px 0 0; }
+
+  .rowItem { border: 1px solid #ddd; border-radius: 8px; margin-bottom: 8px; overflow: hidden; }
+  .rowHead { padding: 12px; font-size: 16px; cursor: pointer; background: #f6f8fa; }
+  .rowHead::after { content: ' ▾'; color: #888; }
+  .rowItem.open .rowHead::after { content: ' ▴'; }
+  .rowBody { display: none; padding: 10px 12px; border-top: 1px solid #eee; font-size: 14px; }
+  .rowItem.open .rowBody { display: block; }
+  .rowBody div { margin: 4px 0; }
+  .rowBody b { color: #555; font-weight: 600; }
+
+  .editPanel { display: none; margin: 0; padding: 10px; border-top: 1px solid #ddd;
+               background: #fafafa; position: relative; z-index: 50; }
+  .rowItem.open .editPanel { display: block; }
+  .editPanel label { display: block; font-size: 13px; color: #555; margin: 8px 0 2px; }
   .editPanel input, .editPanel select, .editPanel textarea {
-    width:100%; box-sizing:border-box; padding:8px; font-size:16px;
-    border:1px solid #ccc; border-radius:6px; }
-  .editPanel .inline { display:flex; gap:6px; }
-  .editPanel .inline input { flex:1; }
+    width: 100%; box-sizing: border-box; padding: 8px; font-size: 16px;
+    border: 1px solid #ccc; border-radius: 6px; }
+  .editPanel .inline { display: flex; gap: 6px; }
+  .editPanel .inline input { flex: 1; }
+  .editPanel .inline button { width: auto; margin: 0; padding: 8px 14px; }
 </style>
 </head>
 <body>
@@ -39,34 +49,45 @@
   <button onclick="flushQueue()">↻ Отправить накопленное</button>
   <input type="file" id="photo" accept="image/*" style="display:none"
          onchange="handleText(this)">
-  <div id="scannerBox" style="display:none">
-    <video id="video" style="width:100%; border-radius:10px;"></video>
-    <p style="text-align:center; color:#555;">Наведите камеру на код</p>
+
+  <div id="scannerBox">
+    <video id="video" playsinline></video>
+    <p>Наведите камеру на код</p>
+    <button onclick="stopScanner(); setStatus('');">✖ Закрыть камеру</button>
   </div>
+
   <div id="result"></div>
   <div id="status"></div>
   <button onclick="openRowsList()">📋 Записи</button>
+
   <div id="rowsBox" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%;
      background:rgba(0,0,0,.4); z-index:200; overflow-y:auto;">
-  <div style="background:#fff; min-height:100%; padding:16px; box-sizing:border-box;">
-    <button style="background:#888; margin-bottom:10px;" onclick="closeRowsList()">Закрыть</button>
-    <div id="rowsMsg" style="font-size:13px; color:#555; margin-bottom:6px;"></div>
-    <div id="rowsList"></div>
+    <div style="background:#fff; min-height:100%; padding:16px; box-sizing:border-box;">
+      <button style="background:#888; margin-bottom:10px;" onclick="closeRowsList()">Закрыть</button>
+      <div id="rowsMsg" style="font-size:13px; color:#555; margin-bottom:6px;"></div>
+      <div id="rowsList"></div>
+    </div>
   </div>
-</div>
+
 <script>
   const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz4KiJWQ2BNRBY1CisOLys0KVd69wipnaWw3o4-TKgnf2adMblMi1iEtLpHcNA2G22vFA/exec';
   const SECRET_KEY = 'мой-секрет-123';
 
   const codeReader = new ZXing.BrowserMultiFormatReader();
   let scanning = false;
-  let videoStream = null;
+  let editScanRow = null; // номер строки, в которую пойдёт следующий скан
 
   function setStatus(msg) {
     document.getElementById('status').textContent = msg;
   }
   function setResult(msg) {
     document.getElementById('result').textContent = msg;
+  }
+  // Экранирование значений для вставки в HTML
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
 
   function makeEntry(kind, data) {
@@ -122,6 +143,21 @@
     });
   }
 
+  // --- Геолокация ---
+  function getGeo() {
+    return new Promise(function(resolve) {
+      if (!navigator.geolocation) return resolve('');
+      navigator.geolocation.getCurrentPosition(
+        function(p) {
+          resolve(p.coords.latitude.toFixed(6) + ', ' + p.coords.longitude.toFixed(6));
+        },
+        function() { resolve(''); },
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    });
+  }
+
+  // --- Сканер ---
   async function toggleScanner() {
     if (scanning) { stopScanner(); return; }
 
@@ -138,22 +174,24 @@
         { video: { facingMode: 'environment', width: { ideal: 1280 } } },
         'video',
         function(result) {
+          if (!result || !scanning) return; // пока код не найден, result = null
+
+          const code = result.getText();
+
+          // Режим редактирования: код идёт в форму строки
           if (editScanRow !== null) {
             const input = document.getElementById('e_code_' + editScanRow);
-            if (input) input.value = result.getText();
-            editScanRow = null;          // «очищаем» режим редактирования
-            stopScanner();               // останавливаем камеру
+            if (input) input.value = code;
+            stopScanner();               // заодно сбрасывает editScanRow
             setStatus('Штрихкод добавлен в форму');
-            return;                      // ← не идём дальше
+            return;
           }
-          if (result && scanning) {
-            const code = result.getText();
-            const format = result.getBarcodeFormat().toString();
-            stopScanner();
-            setResult(code + '  (' + format + ')');
-            setStatus('Отправляю…');
-            enqueue(makeEntry('code', { code: code, format: format }));
-          }
+
+          const format = result.getBarcodeFormat().toString();
+          stopScanner();
+          setResult(code + '  (' + format + ')');
+          setStatus('Отправляю…');
+          enqueue(makeEntry('code', { code: code, format: format }));
         },
         hints
       );
@@ -165,11 +203,13 @@
 
   function stopScanner() {
     scanning = false;
+    editScanRow = null;
     try { codeReader.reset(); } catch (e) {}
     document.getElementById('scannerBox').style.display = 'none';
     document.getElementById('camBtn').textContent = '📷 Штрихкод / QR';
   }
 
+  // --- OCR ---
   function handleText(input) {
     const file = input.files[0];
     if (!file) return;
@@ -178,11 +218,11 @@
       if (m.status === 'recognizing text') setStatus('Распознаю… ' + Math.round(m.progress * 100) + '%');
     }}).then(function(res) {
       const text = (res.data.text || '').trim();
+      input.value = '';
       if (!text) { setStatus('Текст не распознан — снимите крупнее и чётче.'); return; }
       setResult(text);
       setStatus('Отправляю…');
       enqueue(makeEntry('text', { text: text }));
-      input.value = '';
     }).catch(function() {
       setStatus('Ошибка OCR. Проверьте интернет при первом запуске.');
       input.value = '';
@@ -190,8 +230,10 @@
   }
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js');
+    navigator.serviceWorker.register('sw.js').catch(function() {});
   }
+
+  // --- Список записей ---
   const ROW_LABELS = ['B', 'C', 'D', 'E', 'F']; // подписи 5 столбцов деталей
 
   function openRowsList() {
@@ -210,7 +252,7 @@
 
     try {
       const url = SCRIPT_URL + '?action=rows&secret=' + encodeURIComponent(SECRET_KEY);
-      const rows = await fetch(url).then(r => r.json());
+      const rows = await fetch(url).then(function(r) { return r.json(); });
 
       if (!rows.length) { msg.textContent = 'Записей пока нет'; return; }
       msg.textContent = 'Записей: ' + rows.length;
@@ -221,15 +263,11 @@
 
         const head = document.createElement('div');
         head.className = 'rowHead';
-        head.textContent = String(r.a).trim() || '(без названия)';
+        head.textContent = String(r.a == null ? '' : r.a).trim() || '(без названия)';
 
         const body = document.createElement('div');
-        const panel = document.createElement('div');
-        panel.className = 'editPanel';
-        panel.id = 'editPanel_' + r.n;
-        item.appendChild(panel);
         body.className = 'rowBody';
-        ['b','c','d','e','f'].forEach(function(k, i) {
+        ['b', 'c', 'd', 'e', 'f'].forEach(function(k, i) {
           const line = document.createElement('div');
           const b = document.createElement('b');
           b.textContent = ROW_LABELS[i] + ': ';
@@ -237,70 +275,78 @@
           line.appendChild(document.createTextNode(String(r[k] === undefined ? '' : r[k])));
           body.appendChild(line);
         });
+
+        const panel = document.createElement('div');
+        panel.className = 'editPanel';
+        panel.id = 'editPanel_' + r.n;
+
         head.addEventListener('click', function() {
           const wasOpen = item.classList.contains('open');
           list.querySelectorAll('.rowItem.open').forEach(function(x) { x.classList.remove('open'); });
           if (!wasOpen) {
             item.classList.add('open');
-            openEdit(r);   // заполняем форму значениями строки
+            openEdit(r); // заполняем форму значениями строки
           }
         });
+
+        // порядок: заголовок → детали → форма правки
         item.appendChild(head);
         item.appendChild(body);
+        item.appendChild(panel);
         list.appendChild(item);
       });
     } catch (e) {
       msg.textContent = 'Не удалось загрузить: нет сети или ошибка сервера';
     }
   }
-        // --- Редактирование строки ---
-  let editScanRow = null; // номер строки, в которую пойдёт следующий скан
 
+  // --- Редактирование строки ---
   function openEdit(r) {
     const panel = document.getElementById('editPanel_' + r.n);
     panel.innerHTML =
       '<label>СИП (шаг 0,5)</label>' +
-      '<input type="number" step="0.5" id="e_sip_' + r.n + '" value="' + (r.b || '') + '">' +
+      '<input type="number" step="0.5" id="e_sip_' + r.n + '" value="' + esc(r.b) + '">' +
 
       '<label>Тип</label>' +
       '<select id="e_tip_' + r.n + '">' +
-        '<option value="СИП"'  + (r.c === 'СИП'  ? ' selected' : '') + '>СИП</option>' +
+        '<option value="СИП"'   + (r.c === 'СИП'   ? ' selected' : '') + '>СИП</option>' +
         '<option value="Голый"' + (r.c === 'Голый' ? ' selected' : '') + '>Голый</option>' +
       '</select>' +
 
       '<label>Штрихкод</label>' +
       '<div class="inline">' +
-        '<input type="text" id="e_code_' + r.n + '" value="' + (r.d || '') + '">' +
-        '<button onclick="editScan(' + r.n + ')">📷</button>' +
+        '<input type="text" id="e_code_' + r.n + '" value="' + esc(r.d) + '">' +
+        '<button type="button" onclick="editScan(' + r.n + ')">📷</button>' +
       '</div>' +
 
       '<label>Пломба (целое число)</label>' +
-      '<input type="number" step="1" id="e_plomba_' + r.n + '" value="' + (r.e || '') + '">' +
+      '<input type="number" step="1" id="e_plomba_' + r.n + '" value="' + esc(r.e) + '">' +
 
       '<label>Геолокация</label>' +
       '<div class="inline">' +
-        '<input type="text" id="e_geo_' + r.n + '" value="' + (r.f || '') + '" readonly>' +
-        '<button onclick="editGeo(' + r.n + ')">📍</button>' +
+        '<input type="text" id="e_geo_' + r.n + '" value="' + esc(r.f) + '" readonly>' +
+        '<button type="button" onclick="editGeo(' + r.n + ')">📍</button>' +
       '</div>' +
 
       '<label>Примечание</label>' +
-      '<textarea id="e_note_' + r.n + '" rows="2">' + (r.g || '') + '</textarea>' +
+      '<textarea id="e_note_' + r.n + '" rows="2">' + esc(r.g) + '</textarea>' +
 
       '<div style="margin-top:10px;">' +
-        '<button onclick="saveEdit(' + r.n + ')">Сохранить</button> ' +
-        '<button style="background:#888;" onclick="closeEdit(' + r.n + ')">Отмена</button>' +
+        '<button type="button" onclick="saveEdit(' + r.n + ')">Сохранить</button>' +
+        '<button type="button" style="background:#888;" onclick="closeEdit(' + r.n + ')">Отмена</button>' +
       '</div>';
-    panel.style.display = 'block';
   }
 
   function closeEdit(n) {
-    document.getElementById('editPanel_' + n).style.display = 'none';
+    const panel = document.getElementById('editPanel_' + n);
+    if (panel && panel.parentNode) panel.parentNode.classList.remove('open');
   }
 
   function editScan(n) {
-    editScanRow = n;
+    if (scanning) stopScanner();
+    editScanRow = n;               // ставим после stopScanner, он сбрасывает значение
     setStatus('Отсканируйте штрихкод…');
-    toggleScanner(); // ваш существующий запуск сканера
+    toggleScanner();
   }
 
   function editGeo(n) {
@@ -325,7 +371,16 @@
     };
     setStatus('Сохраняю…');
     try {
-      await fetch(SCRIPT_URL, { method: 'POST', body: JSON.stringify(payload) });
+      const answer = await fetch(SCRIPT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      }).then(function(r) { return r.text(); });
+
+      if (answer.indexOf('OK') !== 0) {
+        setStatus('Ошибка сохранения: ' + answer);
+        return;
+      }
       setStatus('Сохранено ✓');
       closeEdit(n);
       loadRows(); // перезагрузим список, чтобы показать новые значения
@@ -333,8 +388,6 @@
       setStatus('Нет сети — правка не сохранена');
     }
   }
-
-        
 </script>
 </body>
 </html>
