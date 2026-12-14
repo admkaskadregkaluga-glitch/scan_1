@@ -48,6 +48,16 @@
   .editPanel .inline input { flex: 1; }
   .editPanel .inline button { width: auto; margin: 0; padding: 8px 14px; }
 
+  /* Вход */
+  #authBox { margin: 6px 0 10px; }
+  #authBox input { width: 100%; box-sizing: border-box; padding: 12px; font-size: 16px;
+                   border: 1px solid #ccc; border-radius: 8px; margin-bottom: 8px; }
+  #authBox button { margin: 0 0 6px; }
+  #authMsg { font-size: 14px; min-height: 18px; }
+  #authMsg.ok { color: #188038; }
+  #authMsg.err { color: #d93025; }
+  button:disabled { opacity: .45; }
+
   /* Заставка при запуске */
   #splash { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 1000;
             background: #fff; display: flex; flex-direction: column;
@@ -80,9 +90,16 @@
     <div class="spinner"></div>
   </div>
   <h2>Сканер</h2>
-  <button id="camBtn" onclick="toggleScanner()">📷 Штрихкод / QR</button>
-  <button onclick="document.getElementById('photo').click()">📝 Текст (OCR)</button>
-  <button onclick="flushQueue()">↻ Отправить накопленное</button>
+
+  <div id="authBox">
+    <input type="text" id="userName" placeholder="Фамилия" autocomplete="username">
+    <input type="password" id="userPass" placeholder="Пароль" autocomplete="current-password">
+    <button id="loginBtn" onclick="login()">Войти</button>
+    <div id="authMsg"></div>
+  </div>
+
+  <button id="rowsBtn" onclick="openRowsList()" disabled>📋 Записи</button>
+  <button id="flushBtn" onclick="flushQueue()" disabled>↻ Отправить накопленное</button>
   <input type="file" id="photo" accept="image/*" style="display:none"
          onchange="handleText(this)">
 
@@ -94,7 +111,6 @@
 
   <div id="result"></div>
   <div id="status"></div>
-  <button onclick="openRowsList()">📋 Записи</button>
 
   <div id="rowsBox" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%;
      background:rgba(0,0,0,.4); z-index:200; overflow-y:auto;">
@@ -127,6 +143,81 @@
       .replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
 
+  // --- Вход: фамилия и пароль (проверяются по листу «Сотрудники») ---
+  const LS_USER = 'authUser', LS_PASS = 'authPass', LS_OK = 'authOk';
+  let authOk = false;
+  let session = null; // {user, pass} — проверенные данные
+
+  // единая отправка на сервер: ключ, фамилия и пароль идут в каждом запросе
+  function post(obj, creds) {
+    const c = creds || session || { user: '', pass: '' };
+    return fetch(SCRIPT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(Object.assign({ secret: SECRET_KEY, user: c.user, pass: c.pass }, obj))
+    }).then(function(r) { return r.text(); });
+  }
+
+  // без подтверждённого доступа всё неактивно
+  function setAuth(ok, msg) {
+    authOk = ok;
+    ['rowsBtn', 'flushBtn'].forEach(function(id) {
+      document.getElementById(id).disabled = !ok;
+    });
+    const m = document.getElementById('authMsg');
+    m.textContent = msg || '';
+    m.className = ok ? 'ok' : 'err';
+    if (!ok) { stopScanner(); closeRowsList(); }
+  }
+
+  async function login() {
+    const user = document.getElementById('userName').value.trim();
+    const pass = document.getElementById('userPass').value;
+    if (!user || !pass) { setAuth(false, 'Введите фамилию и пароль'); return; }
+    const m = document.getElementById('authMsg');
+    m.className = '';
+    m.textContent = 'Проверяю…';
+    try {
+      const answer = await post({ kind: 'auth' }, { user: user, pass: pass });
+      if (answer.indexOf('OK') === 0) {
+        session = { user: user, pass: pass };
+        localStorage.setItem(LS_USER, user);
+        localStorage.setItem(LS_PASS, pass);
+        localStorage.setItem(LS_OK, '1');
+        setAuth(true, 'Доступ подтверждён ✓');
+        flushQueue();
+      } else {
+        session = null;
+        localStorage.setItem(LS_OK, '0');
+        setAuth(false, answer.replace(/^ERR:\s*(AUTH:\s*)?/, '') || 'Нет доступа');
+      }
+    } catch (e) {
+      // нет сети: работаем по последнему известному состоянию, если данные те же
+      const same = localStorage.getItem(LS_OK) === '1' &&
+                   user === localStorage.getItem(LS_USER) &&
+                   pass === localStorage.getItem(LS_PASS);
+      if (same) {
+        session = { user: user, pass: pass };
+        setAuth(true, 'Нет сети — используются сохранённые данные');
+      } else {
+        setAuth(false, 'Нет сети: пароль нужно проверить при подключении к интернету');
+      }
+    }
+  }
+
+  // при запуске подставляем сохранённые фамилию и пароль и проверяем доступ
+  function initAuth() {
+    setAuth(false, '');
+    const u = localStorage.getItem(LS_USER), p = localStorage.getItem(LS_PASS);
+    if (u && p) {
+      document.getElementById('userName').value = u;
+      document.getElementById('userPass').value = p;
+      login();
+    } else {
+      setAuth(false, 'Введите фамилию и пароль');
+    }
+  }
+
   function makeEntry(kind, data) {
     return Object.assign({
       id: Date.now() + '-' + Math.random().toString(36).slice(2, 8),
@@ -152,21 +243,19 @@
   }
 
   function flushQueue() {
+    if (!authOk) return;
     const q = readQueue();
     if (!q.length) return;
-    const entry = q[0];
-    fetch(SCRIPT_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(entry)
-    })
-    .then(function(res) { return res.text(); })
+    post(q[0])
     .then(function(answer) {
       if (answer.indexOf('OK') === 0) {
         q.shift();
         writeQueue(q);
         setStatus('Отправлено ✅' + (q.length ? ' (в очереди ещё: ' + q.length + ')' : ''));
         if (q.length) flushQueue();
+      } else if (answer.indexOf('ERR: AUTH') === 0) {
+        setAuth(false, answer.slice(5));
+        setStatus('Доступ закрыт — запись осталась в очереди.');
       } else if (answer.indexOf('ERR:') === 0) {
         q.shift();
         writeQueue(q);
@@ -197,9 +286,9 @@
   // --- Сканер ---
   async function toggleScanner() {
     if (scanning) { stopScanner(); return; }
+    if (!authOk) return;
 
     document.getElementById('scannerBox').style.display = 'block';
-    document.getElementById('camBtn').textContent = '✖ Остановить камеру';
     scanning = true;
     setStatus('Ищу код…');
 
@@ -243,7 +332,6 @@
     editScanRow = null;
     try { codeReader.reset(); } catch (e) {}
     document.getElementById('scannerBox').style.display = 'none';
-    document.getElementById('camBtn').textContent = '📷 Штрихкод / QR';
   }
 
   // --- OCR ---
@@ -296,6 +384,7 @@
   }
 
   function openRowsList() {
+    if (!authOk) return;
     document.getElementById('rowsBox').style.display = 'block';
     loadRows();
   }
@@ -311,8 +400,10 @@
     rowsCache = {};
 
     try {
-      const url = SCRIPT_URL + '?action=rows&secret=' + encodeURIComponent(SECRET_KEY);
-      const rows = await fetch(url).then(function(r) { return r.json(); });
+      const text = await post({ kind: 'rows' });
+      if (text.indexOf('ERR: AUTH') === 0) { setAuth(false, text.slice(5)); return; }
+      if (text.indexOf('ERR:') === 0) { msg.textContent = text; return; }
+      const rows = JSON.parse(text);
 
       if (!rows.length) { msg.textContent = 'Записей пока нет'; return; }
       msg.textContent = 'Записей: ' + rows.length;
@@ -443,13 +534,11 @@
       geo:    document.getElementById('e_geo_' + n).value.trim(),
       note:   document.getElementById('e_note_' + n).value.trim()
     };
+    if (!authOk) { setStatus('Нет доступа'); return; }
     setStatus('Сохраняю…');
     try {
-      const answer = await fetch(SCRIPT_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(payload)
-      }).then(function(r) { return r.text(); });
+      const answer = await post(payload);
+      if (answer.indexOf('ERR: AUTH') === 0) { setAuth(false, answer.slice(5)); return; }
 
       // принимаем и «OK», и старый JSON-ответ {"ok":true}
       let saved = answer.indexOf('OK') === 0;
@@ -480,6 +569,8 @@
       setStatus('Нет сети — правка не сохранена');
     }
   }
+
+  initAuth();
 
   // Заставка: показываем картинку только когда она загружена целиком,
   // прячем после загрузки страницы (минимум 1,2 с показа, максимум 10 с в целом)
