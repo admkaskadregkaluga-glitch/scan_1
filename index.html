@@ -53,6 +53,9 @@
   #authBox input { width: 100%; box-sizing: border-box; padding: 12px; font-size: 16px;
                    border: 1px solid #ccc; border-radius: 8px; margin-bottom: 8px; }
   #authBox button { margin: 0 0 6px; }
+  #listsBox select { width: 100%; box-sizing: border-box; padding: 12px; font-size: 16px;
+                     border: 1px solid #ccc; border-radius: 8px; margin-bottom: 8px; background: #fff; }
+  #listsBox select:disabled { background: #f1f3f4; color: #888; }
   #authMsg { font-size: 14px; min-height: 18px; }
   #authMsg.ok { color: #188038; }
   #authMsg.err { color: #d93025; }
@@ -99,6 +102,12 @@
     <button id="registerBtn" onclick="register()" style="background:#5f6368;">Зарегистрироваться</button>
     <div id="authMsg"></div>
     <a id="logoutLink" href="#" onclick="logout(); return false;">Сменить пользователя</a>
+  </div>
+
+  <div id="listsBox">
+    <select id="selRes" onchange="buildLists(val('selRes'), '', '')" disabled></select>
+    <select id="selPs" onchange="buildLists(val('selRes'), val('selPs'), '')" disabled></select>
+    <select id="selTp" onchange="saveSel()" disabled></select>
   </div>
 
   <button id="rowsBtn" onclick="openRowsList()" disabled>📋 Записи</button>
@@ -176,6 +185,7 @@
     document.getElementById('registerBtn').style.display = ok ? 'none' : '';
     document.getElementById('userName').readOnly = ok;
     document.getElementById('logoutLink').style.display = ok ? 'inline' : 'none';
+    buildLists(val('selRes'), val('selPs'), val('selTp')); // списки активны только при доступе
     if (!ok) { stopScanner(); closeRowsList(); }
   }
 
@@ -187,6 +197,10 @@
     localStorage.removeItem(LS_OK);
     document.getElementById('userName').value = '';
     document.getElementById('userPass').value = '';
+    listData = [];
+    localStorage.removeItem(LS_LISTS);
+    localStorage.removeItem(LS_SEL);
+    buildLists('', '', '');
     setAuth(false, 'Введите фамилию и пароль');
   }
 
@@ -209,6 +223,7 @@
         localStorage.setItem(LS_OK, '1');
         setAuth(true, 'Доступ подтверждён ✓');
         flushQueue();
+        loadLists();
       } else {
         session = null;
         // заявка принята, ждём галочку администратора: запоминаем ввод,
@@ -249,6 +264,68 @@
     } else {
       setAuth(false, 'Введите фамилию и пароль');
     }
+  }
+
+  // --- Зависимые списки: РЭС → ПС Фидер → № ТП (лист «Список», столбцы A, E, D) ---
+  const LS_LISTS = 'listsData', LS_SEL = 'listsSel';
+  let listData = []; // [[РЭС, ПС Фидер, № ТП], ...]
+
+  function val(id) { return document.getElementById(id).value; }
+
+  function uniqSorted(arr) {
+    const seen = {};
+    return arr.filter(function(v) {
+      if (v === '' || seen[v]) return false;
+      seen[v] = true;
+      return true;
+    }).sort(function(a, b) { return a.localeCompare(b, 'ru', { numeric: true }); });
+  }
+
+  function fillSelect(id, values, placeholder, keep) {
+    const sel = document.getElementById(id);
+    sel.innerHTML = '<option value="">' + esc(placeholder) + '</option>' +
+      values.map(function(v) { return '<option value="' + esc(v) + '">' + esc(v) + '</option>'; }).join('');
+    sel.value = (keep && values.indexOf(keep) >= 0) ? keep : '';
+    sel.disabled = !authOk || !values.length;
+  }
+
+  // каждый следующий список зависит от выбора в предыдущем
+  function buildLists(resKeep, psKeep, tpKeep) {
+    fillSelect('selRes', uniqSorted(listData.map(function(r) { return r[0]; })), 'РЭС', resKeep);
+    const res = val('selRes');
+    const pss = res ? uniqSorted(listData.filter(function(r) { return r[0] === res; })
+                                         .map(function(r) { return r[1]; })) : [];
+    fillSelect('selPs', pss, 'ПС Фидер', psKeep);
+    const ps = val('selPs');
+    const tps = (res && ps) ? uniqSorted(listData.filter(function(r) { return r[0] === res && r[1] === ps; })
+                                                 .map(function(r) { return r[2]; })) : [];
+    fillSelect('selTp', tps, '№ ТП', tpKeep);
+    saveSel();
+  }
+
+  function saveSel() {
+    try {
+      localStorage.setItem(LS_SEL, JSON.stringify({ res: val('selRes'), ps: val('selPs'), tp: val('selTp') }));
+    } catch (e) {}
+  }
+
+  // при запуске берём сохранённые списки и выбор (работает и без сети)
+  function restoreLists() {
+    try { listData = JSON.parse(localStorage.getItem(LS_LISTS) || '[]'); } catch (e) { listData = []; }
+    let sel = {};
+    try { sel = JSON.parse(localStorage.getItem(LS_SEL) || '{}'); } catch (e) {}
+    buildLists(sel.res || '', sel.ps || '', sel.tp || '');
+  }
+
+  async function loadLists() {
+    try {
+      const text = await post({ kind: 'lists' });
+      if (text.indexOf('ERR: AUTH') === 0) { setAuth(false, text.slice(5)); return; }
+      if (text.indexOf('ERR:') === 0) return;
+      listData = JSON.parse(text);
+      localStorage.setItem(LS_LISTS, text);
+    } catch (e) { /* нет сети — остаются сохранённые списки */ }
+    buildLists(val('selRes'), val('selPs'), val('selTp'));
   }
 
   function makeEntry(kind, data) {
@@ -394,7 +471,7 @@
   // --- Список записей ---
   // детали записи: столбцы B–L
   const DETAIL_KEYS = ['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'];
-  const ROW_LABELS = ['B', 'C', 'D', 'E', 'F',
+  const ROW_LABELS = ['B (ФИО)', 'C (РЭС)', 'D (ПС)', 'E (№ Фидера)', 'F (№ ТП)',
     'G (СИП)', 'H (Тип)', 'I (Штрихкод)', 'J (Пломба)', 'K (Геолокация)', 'L (Примечание)'];
 
   function fillDetails(box, r) {
@@ -407,6 +484,18 @@
       line.appendChild(document.createTextNode(String(r[k] === undefined || r[k] === null ? '' : r[k])));
       box.appendChild(line);
     });
+  }
+
+  function normKey(s) {
+    return String(s === undefined || s === null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+
+  // фильтр по выбору в списках: РЭС = столбец C, «ПС Фидер» = D + E («ПС Галкино» + «ф-15»), № ТП = F
+  function matchesSelection(r, res, ps, tp) {
+    if (res && normKey(r.c) !== normKey(res)) return false;
+    if (ps && normKey(r.d + ' ' + r.e) !== normKey(ps)) return false;
+    if (tp && normKey(r.f) !== normKey(tp)) return false;
+    return true;
   }
 
   // запись считается заполненной, если в любом из столбцов G–L есть значение
@@ -436,11 +525,19 @@
       const text = await post({ kind: 'rows' });
       if (text.indexOf('ERR: AUTH') === 0) { setAuth(false, text.slice(5)); return; }
       if (text.indexOf('ERR:') === 0) { msg.textContent = text; return; }
-      const rows = JSON.parse(text);
+      const all = JSON.parse(text);
 
-      if (!rows.length) { msg.textContent = 'Записей пока нет'; return; }
-      msg.textContent = 'Записей: ' + rows.length;
-      if (!('l' in rows[0])) {
+      // загружаются только записи, подходящие под выбор в списках (пустой выбор — все записи)
+      const selRes = val('selRes'), selPs = val('selPs'), selTp = val('selTp');
+      const filterText = [selRes, selPs, selTp].filter(Boolean).join(' › ');
+      const rows = all.filter(function(r) { return matchesSelection(r, selRes, selPs, selTp); });
+
+      if (!rows.length) {
+        msg.textContent = filterText ? 'По выбору «' + filterText + '» записей нет' : 'Записей пока нет';
+        return;
+      }
+      msg.textContent = 'Записей: ' + rows.length + (filterText ? ' — ' + filterText : '');
+      if (!('l' in all[0])) {
         msg.textContent += ' ⚠️ Сервер отдаёт данные не до столбца L — обновите doGet в Apps Script и опубликуйте новую версию.';
       }
 
@@ -603,6 +700,7 @@
     }
   }
 
+  restoreLists();
   initAuth();
 
   // Заставка: показываем картинку только когда она загружена целиком,
