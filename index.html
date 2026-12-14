@@ -96,6 +96,7 @@
     <input type="text" id="userName" placeholder="Фамилия" autocomplete="username">
     <input type="password" id="userPass" placeholder="Пароль" autocomplete="current-password">
     <button id="loginBtn" onclick="login()">Войти</button>
+    <button id="registerBtn" onclick="register()" style="background:#5f6368;">Зарегистрироваться</button>
     <div id="authMsg"></div>
     <a id="logoutLink" href="#" onclick="logout(); return false;">Сменить пользователя</a>
   </div>
@@ -172,6 +173,7 @@
     // при подтверждённом доступе поле пароля и кнопка «Войти» скрыты
     document.getElementById('userPass').style.display = ok ? 'none' : '';
     document.getElementById('loginBtn').style.display = ok ? 'none' : '';
+    document.getElementById('registerBtn').style.display = ok ? 'none' : '';
     document.getElementById('userName').readOnly = ok;
     document.getElementById('logoutLink').style.display = ok ? 'inline' : 'none';
     if (!ok) { stopScanner(); closeRowsList(); }
@@ -188,7 +190,10 @@
     setAuth(false, 'Введите фамилию и пароль');
   }
 
-  async function login() {
+  function login() { return submitAuth('auth'); }         // «Войти»: только проверка
+  function register() { return submitAuth('register'); }  // «Зарегистрироваться»: запись на лист «Сотрудники»
+
+  async function submitAuth(kind) {
     const user = document.getElementById('userName').value.trim();
     const pass = document.getElementById('userPass').value;
     if (!user || !pass) { setAuth(false, 'Введите фамилию и пароль'); return; }
@@ -196,7 +201,7 @@
     m.className = '';
     m.textContent = 'Проверяю…';
     try {
-      const answer = await post({ kind: 'auth' }, { user: user, pass: pass });
+      const answer = await post({ kind: kind }, { user: user, pass: pass });
       if (answer.indexOf('OK') === 0) {
         session = { user: user, pass: pass };
         localStorage.setItem(LS_USER, user);
@@ -216,6 +221,10 @@
         setAuth(false, answer.replace(/^ERR:\s*(AUTH:\s*)?/, '').replace('PENDING|', '') || 'Нет доступа');
       }
     } catch (e) {
+      if (kind === 'register') {
+        setAuth(false, 'Нет сети: регистрация возможна только при подключении к интернету');
+        return;
+      }
       // нет сети: работаем по последнему известному состоянию, если данные те же
       const same = localStorage.getItem(LS_OK) === '1' &&
                    user === localStorage.getItem(LS_USER) &&
