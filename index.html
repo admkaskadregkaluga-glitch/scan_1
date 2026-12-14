@@ -56,6 +56,7 @@
   #authMsg { font-size: 14px; min-height: 18px; }
   #authMsg.ok { color: #188038; }
   #authMsg.err { color: #d93025; }
+  #logoutLink { display: none; font-size: 14px; color: #1a73e8; }
   button:disabled { opacity: .45; }
 
   /* Заставка при запуске */
@@ -96,6 +97,7 @@
     <input type="password" id="userPass" placeholder="Пароль" autocomplete="current-password">
     <button id="loginBtn" onclick="login()">Войти</button>
     <div id="authMsg"></div>
+    <a id="logoutLink" href="#" onclick="logout(); return false;">Сменить пользователя</a>
   </div>
 
   <button id="rowsBtn" onclick="openRowsList()" disabled>📋 Записи</button>
@@ -167,7 +169,23 @@
     const m = document.getElementById('authMsg');
     m.textContent = msg || '';
     m.className = ok ? 'ok' : 'err';
+    // при подтверждённом доступе поле пароля и кнопка «Войти» скрыты
+    document.getElementById('userPass').style.display = ok ? 'none' : '';
+    document.getElementById('loginBtn').style.display = ok ? 'none' : '';
+    document.getElementById('userName').readOnly = ok;
+    document.getElementById('logoutLink').style.display = ok ? 'inline' : 'none';
     if (!ok) { stopScanner(); closeRowsList(); }
+  }
+
+  // выход: стираем сохранённые данные и снова показываем поля входа
+  function logout() {
+    session = null;
+    localStorage.removeItem(LS_USER);
+    localStorage.removeItem(LS_PASS);
+    localStorage.removeItem(LS_OK);
+    document.getElementById('userName').value = '';
+    document.getElementById('userPass').value = '';
+    setAuth(false, 'Введите фамилию и пароль');
   }
 
   async function login() {
@@ -188,8 +206,14 @@
         flushQueue();
       } else {
         session = null;
+        // заявка принята, ждём галочку администратора: запоминаем ввод,
+        // чтобы при следующем запуске проверка шла автоматически
+        if (answer.indexOf('PENDING|') >= 0) {
+          localStorage.setItem(LS_USER, user);
+          localStorage.setItem(LS_PASS, pass);
+        }
         localStorage.setItem(LS_OK, '0');
-        setAuth(false, answer.replace(/^ERR:\s*(AUTH:\s*)?/, '') || 'Нет доступа');
+        setAuth(false, answer.replace(/^ERR:\s*(AUTH:\s*)?/, '').replace('PENDING|', '') || 'Нет доступа');
       }
     } catch (e) {
       // нет сети: работаем по последнему известному состоянию, если данные те же
