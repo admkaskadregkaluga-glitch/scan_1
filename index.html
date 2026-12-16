@@ -66,6 +66,13 @@
   #camBar #camDone { background: #188038; }
   #camBar #camCnt { color: #fff; min-width: 70px; text-align: center; font-size: 16px; }
 
+  /* при редактировании остальные записи скрыты */
+  #rowsList.editMode .rowItem:not(.editing) { display: none; }
+  #rowsList.editMode #moreBtn { display: none; }
+  .editPanel .saveStatus { font-size: 14px; min-height: 18px; margin-top: 8px; color: #555; }
+  .editPanel .saveStatus.err { color: #d93025; }
+  .editPanel .saveStatus.ok { color: #188038; font-weight: 600; }
+
   /* Вход */
   #authBox { margin: 6px 0 10px; }
   #authBox input { width: 100%; box-sizing: border-box; padding: 12px; font-size: 16px;
@@ -617,6 +624,7 @@
       list.querySelectorAll('.rowItem').forEach(function(x) {
         x.classList.remove('open', 'editing');
       });
+      list.classList.remove('editMode');
       if (!wasOpen) item.classList.add('open');
     });
 
@@ -653,6 +661,7 @@
     if (!more) {
       lastRowsKey = null; // пока список не построен заново, считаем его неактуальным
       list.innerHTML = '';
+      list.classList.remove('editMode');
       rowsCache = {};
       rowsLoaded = 0;
       rowsTotal = 0;
@@ -763,18 +772,22 @@
         '<button type="button" class="clr" onclick="clearPhotos(' + r.n + ')">✖</button>' +
       '</div>' +
 
-      '<div style="margin-top:10px;">' +
+      '<div class="saveStatus" id="saveStatus_' + r.n + '"></div>' +
+      '<div style="margin-top:4px;">' +
         '<button type="button" onclick="saveEdit(' + r.n + ')">Сохранить</button>' +
         '<button type="button" style="background:#888;" onclick="closeEdit(' + r.n + ')">Отмена</button>' +
       '</div>';
     const st = document.getElementById('rowStatus_' + r.n);
     if (st) st.textContent = '';
     panel.parentNode.classList.add('editing');
+    document.getElementById('rowsList').classList.add('editMode'); // остальные записи скрыты
+    panel.parentNode.scrollIntoView({ block: 'start' });
   }
 
   function closeEdit(n) {
     const panel = document.getElementById('editPanel_' + n);
     if (panel && panel.parentNode) panel.parentNode.classList.remove('editing');
+    document.getElementById('rowsList').classList.remove('editMode'); // остальные записи снова видны
   }
 
   function editScan(n) {
@@ -807,14 +820,15 @@
   }
 
   // применяем правку к данным в памяти и к экрану (форму закрываем, список не перезагружаем)
-  function applyEditLocally(n, p, text, pending) {
+  function applyEditLocally(n, p, text, pending, closeDelay) {
     const r = rowsCache[n];
     if (r) {
       r.g = p.sip;    r.h = p.tip;  r.i = p.code;
       r.j = p.plomba; r.k = p.geo;  r.l = p.note;
     }
     snapPatch(n, { g: p.sip, h: p.tip, i: p.code, j: p.plomba, k: p.geo, l: p.note });
-    closeEdit(n);
+    if (closeDelay) setTimeout(function() { closeEdit(n); }, closeDelay);
+    else closeEdit(n);
     const det = document.getElementById('details_' + n);
     if (det && r) fillDetails(det, r);
     const st = document.getElementById('rowStatus_' + n);
@@ -824,6 +838,23 @@
       const item = st.parentNode && st.parentNode.parentNode;
       if (item) item.classList.toggle('saved', !r || isFilled(r));
     }
+  }
+
+  // сообщение о ходе сохранения показывается над кнопкой «Сохранить» (общая строка внизу страницы закрыта списком)
+  function setSaveStatus(n, text, isErr) {
+    const el = document.getElementById('saveStatus_' + n);
+    if (el) {
+      el.textContent = text;
+      el.className = 'saveStatus' + (isErr === 'ok' ? ' ok' : isErr ? ' err' : '');
+    } else {
+      setStatus(text);
+    }
+  }
+
+  // пока идёт сохранение, кнопки формы неактивны (чтобы не отправить дважды)
+  function setEditBusy(n, busy) {
+    const panel = document.getElementById('editPanel_' + n);
+    if (panel) panel.querySelectorAll('button').forEach(function(b) { b.disabled = busy; });
   }
 
   async function saveEdit(n) {
@@ -836,8 +867,9 @@
       geo:    document.getElementById('e_geo_' + n).value.trim(),
       note:   document.getElementById('e_note_' + n).value.trim()
     };
-    if (!authOk) { setStatus('Нет доступа'); return; }
-    setStatus('Сохраняю…');
+    if (!authOk) { setSaveStatus(n, 'Нет доступа', true); return; }
+    setSaveStatus(n, 'Сохраняю…');
+    setEditBusy(n, true);
 
     let answer;
     try {
@@ -845,8 +877,8 @@
     } catch (e) {
       // нет сети: правка сохраняется на телефоне в очередь и уйдёт, когда сеть появится
       queueEdit(p);
-      applyEditLocally(n, p, '⏳ Сохранено на телефоне, уйдёт при появлении сети', true);
-      setStatus('Нет сети — правка сохранена на телефоне.');
+      setSaveStatus(n, 'Нет сети — правка сохранена на телефоне.', 'ok');
+      applyEditLocally(n, p, '⏳ Сохранено на телефоне, уйдёт при появлении сети', true, 1300);
       await commitPhotos(n);
       return;
     }
@@ -859,12 +891,13 @@
       try { saved = JSON.parse(answer).ok === true; } catch (e) {}
     }
     if (!saved) {
-      setStatus('Ошибка сохранения: ' + answer);
+      setSaveStatus(n, 'Ошибка сохранения: ' + answer, true);
+      setEditBusy(n, false);
       return;
     }
     dropQueuedEdit(n); // более старая правка этой строки из очереди больше не нужна
-    applyEditLocally(n, p, 'Сохранено ✓', false);
-    setStatus('');
+    setSaveStatus(n, 'Сохранено ✓', 'ok');
+    applyEditLocally(n, p, 'Сохранено ✓', false, 900); // форма закроется через 0,9 с
     await commitPhotos(n);
   }
 
