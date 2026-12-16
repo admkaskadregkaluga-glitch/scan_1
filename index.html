@@ -746,14 +746,14 @@
         '<option value="Голый"' + (r.h === 'Голый' ? ' selected' : '') + '>Голый</option>' +
       '</select>' +
 
-      '<label>Штрихкод</label>' +
+      '<label>Штрихкод или QR код</label>' +
       '<div class="inline">' +
         '<input type="text" id="e_code_' + r.n + '" value="' + esc(r.i) + '" readonly>' +
         '<button type="button" onclick="editScan(' + r.n + ')">📷</button>' +
       '</div>' +
 
-      '<label>Пломба (целое число)</label>' +
-      '<input type="number" step="1" id="e_plomba_' + r.n + '" value="' + esc(r.j) + '">' +
+      '<label>Пломба</label>' +
+      '<input type="text" id="e_plomba_' + r.n + '" value="' + esc(r.j) + '">' +
 
       '<label>Геолокация</label>' +
       '<div class="inline">' +
