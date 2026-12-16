@@ -1,4 +1,4 @@
-const CACHE = 'scanner-v14'; // менять при каждом обновлении index.html
+const CACHE = 'scanner-v20'; // менять при каждом обновлении index.html
 
 const ASSETS = [
   './',
