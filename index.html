@@ -36,6 +36,7 @@
   .rowItem.editing .editPanel { display: block; }
   .rowItem.editing .editBtn { display: none; }
   .editBtn { display: inline-block; width: auto; margin: 10px 0 0; padding: 8px 14px; font-size: 15px; }
+  .rowStatus.pending { color: #e37400; }
   .rowStatus { display: inline-block; margin-left: 10px; color: #188038; font-size: 14px; }
   .rowItem.editing .rowStatus { display: none; }
   .rowItem.saved { border-color: #a8dab5; }
@@ -47,6 +48,13 @@
   .editPanel .inline { display: flex; gap: 6px; }
   .editPanel .inline input { flex: 1; }
   .editPanel .inline button { width: auto; margin: 0; padding: 8px 14px; }
+
+  .editPanel .inline input.photoCnt { flex: 0 0 78px; text-align: center; }
+  .editPanel .inline button.clr { background: #888; }
+  .editPanel .inline.photos { flex-wrap: wrap; }
+
+  #rowsSearch { width: 100%; box-sizing: border-box; padding: 12px; font-size: 16px;
+                border: 1px solid #ccc; border-radius: 8px; margin-bottom: 8px; }
 
   /* Вход */
   #authBox { margin: 6px 0 10px; }
@@ -114,6 +122,10 @@
   <button id="flushBtn" onclick="flushQueue()" disabled>↻ Отправить накопленное</button>
   <input type="file" id="photo" accept="image/*" style="display:none"
          onchange="handleText(this)">
+  <input type="file" id="photoCam" accept="image/*" capture="environment" style="display:none"
+         onchange="onPhotosChosen(this)">
+  <input type="file" id="photoGal" accept="image/*" multiple style="display:none"
+         onchange="onPhotosChosen(this)">
 
   <div id="scannerBox">
     <video id="video" playsinline></video>
@@ -128,6 +140,13 @@
      background:rgba(0,0,0,.4); z-index:200; overflow-y:auto;">
     <div style="background:#fff; min-height:100%; padding:16px; box-sizing:border-box;">
       <button style="background:#888; margin-bottom:10px;" onclick="closeRowsList()">Закрыть</button>
+      <input type="search" id="rowsSearch" placeholder="🔍 Поиск: адрес, ФИО, ТП, штрихкод…"
+             autocomplete="off" oninput="onRowsSearch()">
+      <div style="font-size:12px; color:#777; margin-bottom:6px;">
+        <span id="syncInfo"></span>
+        <a href="#" onclick="syncRows(); return false;" style="color:#1a73e8;">Обновить офлайн-данные</a>
+        · <a href="#" onclick="loadRows(false); return false;" style="color:#1a73e8;">Перезагрузить список</a>
+      </div>
       <div id="rowsMsg" style="font-size:13px; color:#555; margin-bottom:6px;"></div>
       <div id="rowsList"></div>
     </div>
@@ -186,7 +205,7 @@
     document.getElementById('userName').readOnly = ok;
     document.getElementById('logoutLink').style.display = ok ? 'inline' : 'none';
     buildLists(val('selRes'), val('selPs'), val('selTp')); // списки активны только при доступе
-    if (!ok) { stopScanner(); closeRowsList(); }
+    if (!ok) { lastRowsKey = null; stopScanner(); closeRowsList(); }
   }
 
   // выход: стираем сохранённые данные и снова показываем поля входа
@@ -197,6 +216,7 @@
     localStorage.removeItem(LS_OK);
     document.getElementById('userName').value = '';
     document.getElementById('userPass').value = '';
+    document.getElementById('rowsSearch').value = '';
     listData = [];
     localStorage.removeItem(LS_LISTS);
     localStorage.removeItem(LS_SEL);
@@ -224,6 +244,7 @@
         setAuth(true, 'Доступ подтверждён ✓');
         flushQueue();
         loadLists();
+        maybeSync();
       } else {
         session = null;
         // заявка принята, ждём галочку администратора: запоминаем ввод,
@@ -354,13 +375,15 @@
 
   function flushQueue() {
     if (!authOk) return;
+    flushPhotos();
     const q = readQueue();
     if (!q.length) return;
     post(q[0])
     .then(function(answer) {
       if (answer.indexOf('OK') === 0) {
-        q.shift();
+        const sent = q.shift();
         writeQueue(q);
+        if (sent && sent.kind === 'edit') markRowSent(sent.row);
         setStatus('Отправлено ✅' + (q.length ? ' (в очереди ещё: ' + q.length + ')' : ''));
         if (q.length) flushQueue();
       } else if (answer.indexOf('ERR: AUTH') === 0) {
@@ -470,9 +493,9 @@
 
   // --- Список записей ---
   // детали записи: столбцы B–L
-  const DETAIL_KEYS = ['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'];
+  const DETAIL_KEYS = ['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm'];
   const ROW_LABELS = ['B (ФИО)', 'C (РЭС)', 'D (ПС)', 'E (№ Фидера)', 'F (№ ТП)',
-    'G (СИП)', 'H (Тип)', 'I (Штрихкод)', 'J (Пломба)', 'K (Геолокация)', 'L (Примечание)'];
+    'G (СИП)', 'H (Тип)', 'I (Штрихкод)', 'J (Пломба)', 'K (Геолокация)', 'L (Примечание)', 'M (Фото)'];
 
   function fillDetails(box, r) {
     box.innerHTML = '';
@@ -481,21 +504,26 @@
       const b = document.createElement('b');
       b.textContent = ROW_LABELS[i] + ': ';
       line.appendChild(b);
-      line.appendChild(document.createTextNode(String(r[k] === undefined || r[k] === null ? '' : r[k])));
+      if (k === 'm') {
+        // ссылки на фото: по одной в строке ячейки, показываем как «фото 1 · фото 2»
+        const links = String(r.m === undefined || r.m === null ? '' : r.m).split('\n')
+          .map(function(u) { return u.trim(); }).filter(Boolean);
+        links.forEach(function(u, idx) {
+          if (idx) line.appendChild(document.createTextNode(' · '));
+          if (/^https:\/\//.test(u)) {
+            const a = document.createElement('a');
+            a.href = u; a.target = '_blank'; a.rel = 'noopener';
+            a.textContent = 'фото ' + (idx + 1);
+            line.appendChild(a);
+          } else {
+            line.appendChild(document.createTextNode(u));
+          }
+        });
+      } else {
+        line.appendChild(document.createTextNode(String(r[k] === undefined || r[k] === null ? '' : r[k])));
+      }
       box.appendChild(line);
     });
-  }
-
-  function normKey(s) {
-    return String(s === undefined || s === null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase();
-  }
-
-  // фильтр по выбору в списках: РЭС = столбец C, «ПС Фидер» = D + E («ПС Галкино» + «ф-15»), № ТП = F
-  function matchesSelection(r, res, ps, tp) {
-    if (res && normKey(r.c) !== normKey(res)) return false;
-    if (ps && normKey(r.d + ' ' + r.e) !== normKey(ps)) return false;
-    if (tp && normKey(r.f) !== normKey(tp)) return false;
-    return true;
   }
 
   // запись считается заполненной, если в любом из столбцов G–L есть значение
@@ -507,88 +535,173 @@
 
   function openRowsList() {
     if (!authOk) return;
+    refreshSyncInfo();
     document.getElementById('rowsBox').style.display = 'block';
-    loadRows();
+    // список пересчитывается только при первом входе или если изменился выбор в зависимых списках;
+    // иначе показывается уже построенный (со всеми правками и отметками)
+    const key = JSON.stringify([val('selRes'), val('selPs'), val('selTp')]);
+    if (lastRowsKey !== key) loadRows(false);
   }
   function closeRowsList() {
     document.getElementById('rowsBox').style.display = 'none';
   }
 
-  async function loadRows() {
+  const PAGE_SIZE = 50;   // сколько записей приходит за один раз
+  let rowsLoaded = 0;     // сколько уже показано
+  let rowsTotal = 0;      // сколько всего подходит под выбор
+  let lastRowsKey = null; // выбор в списках, для которого сейчас построен список «Записи» (null — не построен)
+  let pendingEdits = {};  // правки, ещё не отправленные на сервер: номер строки → правка
+
+  function renderRow(list, r) {
+    rowsCache[r.n] = r;
+    const item = document.createElement('div');
+    item.className = 'rowItem' + (isFilled(r) ? ' saved' : '');
+
+    const head = document.createElement('div');
+    head.className = 'rowHead';
+    head.textContent = String(r.a == null ? '' : r.a).trim() || '(без названия)';
+
+    const body = document.createElement('div');
+    body.className = 'rowBody';
+    const details = document.createElement('div');
+    details.id = 'details_' + r.n;
+    fillDetails(details, r);
+    body.appendChild(details);
+
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'editBtn';
+    editBtn.textContent = '✏️ Редактировать';
+    editBtn.addEventListener('click', function() { openEdit(r); });
+    body.appendChild(editBtn);
+
+    const rowStatus = document.createElement('span');
+    rowStatus.className = 'rowStatus';
+    rowStatus.id = 'rowStatus_' + r.n;
+    if (pendingEdits[r.n]) {
+      rowStatus.textContent = '⏳ Ждёт отправки';
+      rowStatus.classList.add('pending');
+    }
+    body.appendChild(rowStatus);
+
+    const photoStatus = document.createElement('span');
+    photoStatus.className = 'rowStatus';
+    photoStatus.id = 'photoStatus_' + r.n;
+    body.appendChild(photoStatus);
+
+    const panel = document.createElement('div');
+    panel.className = 'editPanel';
+    panel.id = 'editPanel_' + r.n;
+
+    head.addEventListener('click', function() {
+      const wasOpen = item.classList.contains('open');
+      list.querySelectorAll('.rowItem').forEach(function(x) {
+        x.classList.remove('open', 'editing');
+      });
+      if (!wasOpen) item.classList.add('open');
+    });
+
+    // порядок: заголовок → детали → форма правки
+    item.appendChild(head);
+    item.appendChild(body);
+    item.appendChild(panel);
+    list.appendChild(item);
+  }
+
+  // живой поиск: ждём короткую паузу в наборе текста, потом перезагружаем список
+  let searchTimer = null;
+  let rowsReqId = 0; // номер запроса: ответы на устаревшие запросы игнорируются
+  function onRowsSearch() {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(function() { loadRows(false); }, 350);
+  }
+
+  // more = false: загрузить с начала; more = true: добавить следующую страницу
+  async function loadRows(more) {
     const msg = document.getElementById('rowsMsg');
     const list = document.getElementById('rowsList');
-    msg.textContent = 'Загрузка…';
-    list.innerHTML = '';
-    rowsCache = {};
+    const selRes = val('selRes'), selPs = val('selPs'), selTp = val('selTp');
+    const rawQ = val('rowsSearch').replace(/\s+/g, ' ').trim();
+    const q = rawQ.length >= 2 ? rawQ : '';
+    const descr = [[selRes, selPs, selTp].filter(Boolean).join(' › '), q ? '«' + q + '»' : '']
+      .filter(Boolean).join(' · ');
+    const selKey = JSON.stringify([selRes, selPs, selTp]);
+    const myReq = ++rowsReqId;
 
-    try {
-      const text = await post({ kind: 'rows' });
-      if (text.indexOf('ERR: AUTH') === 0) { setAuth(false, text.slice(5)); return; }
-      if (text.indexOf('ERR:') === 0) { msg.textContent = text; return; }
-      const all = JSON.parse(text);
+    const oldMore = document.getElementById('moreBtn');
+    if (oldMore) oldMore.remove();
 
-      // загружаются только записи, подходящие под выбор в списках (пустой выбор — все записи)
-      const selRes = val('selRes'), selPs = val('selPs'), selTp = val('selTp');
-      const filterText = [selRes, selPs, selTp].filter(Boolean).join(' › ');
-      const rows = all.filter(function(r) { return matchesSelection(r, selRes, selPs, selTp); });
-
-      if (!rows.length) {
-        msg.textContent = filterText ? 'По выбору «' + filterText + '» записей нет' : 'Записей пока нет';
+    if (!more) {
+      lastRowsKey = null; // пока список не построен заново, считаем его неактуальным
+      list.innerHTML = '';
+      rowsCache = {};
+      rowsLoaded = 0;
+      rowsTotal = 0;
+      // без выбора и без поиска ничего не грузим: все записи сразу на телефон не нужны
+      if (!descr) {
+        msg.textContent = 'Выберите РЭС, ПС Фидер или № ТП либо введите текст для поиска (от 2 символов).';
         return;
       }
-      msg.textContent = 'Записей: ' + rows.length + (filterText ? ' — ' + filterText : '');
-      if (!('l' in all[0])) {
-        msg.textContent += ' ⚠️ Сервер отдаёт данные не до столбца L — обновите doGet в Apps Script и опубликуйте новую версию.';
-      }
+    }
+    msg.textContent = 'Загрузка…';
 
-      rows.forEach(function(r) {
-        rowsCache[r.n] = r;
-        const item = document.createElement('div');
-        item.className = 'rowItem' + (isFilled(r) ? ' saved' : '');
-
-        const head = document.createElement('div');
-        head.className = 'rowHead';
-        head.textContent = String(r.a == null ? '' : r.a).trim() || '(без названия)';
-
-        const body = document.createElement('div');
-        body.className = 'rowBody';
-        const details = document.createElement('div');
-        details.id = 'details_' + r.n;
-        fillDetails(details, r);
-        body.appendChild(details);
-
-        const editBtn = document.createElement('button');
-        editBtn.type = 'button';
-        editBtn.className = 'editBtn';
-        editBtn.textContent = '✏️ Редактировать';
-        editBtn.addEventListener('click', function() { openEdit(r); });
-        body.appendChild(editBtn);
-
-        const rowStatus = document.createElement('span');
-        rowStatus.className = 'rowStatus';
-        rowStatus.id = 'rowStatus_' + r.n;
-        body.appendChild(rowStatus);
-
-        const panel = document.createElement('div');
-        panel.className = 'editPanel';
-        panel.id = 'editPanel_' + r.n;
-
-        head.addEventListener('click', function() {
-          const wasOpen = item.classList.contains('open');
-          list.querySelectorAll('.rowItem').forEach(function(x) {
-            x.classList.remove('open', 'editing');
-          });
-          if (!wasOpen) item.classList.add('open');
+    let data = null;
+    let offline = false;
+    if (navigator.onLine) {
+      try {
+        const text = await post({
+          kind: 'rows', res: selRes, ps: selPs, tp: selTp, q: q,
+          offset: rowsLoaded, limit: PAGE_SIZE
         });
+        if (myReq !== rowsReqId) return; // пока шёл запрос, поиск или выбор изменились
+        if (text.indexOf('ERR: AUTH') === 0) { setAuth(false, text.slice(5)); return; }
+        if (text.indexOf('ERR:') === 0) { msg.textContent = text; return; }
+        data = JSON.parse(text);
+      } catch (e) {
+        data = null; // нет связи с сервером — ниже берём копию записей с телефона
+      }
+    }
+    if (myReq !== rowsReqId) return;
 
-        // порядок: заголовок → детали → форма правки
-        item.appendChild(head);
-        item.appendChild(body);
-        item.appendChild(panel);
-        list.appendChild(item);
-      });
-    } catch (e) {
-      msg.textContent = 'Не удалось загрузить: нет сети или ошибка сервера';
+    if (data && !Array.isArray(data.rows)) {
+      msg.textContent = 'Неожиданный ответ сервера — обновите код в Apps Script и опубликуйте новую версию.';
+      return;
+    }
+    if (!data) {
+      offline = true;
+      data = await localRowsPage(q, selRes, selPs, selTp, rowsLoaded);
+      if (myReq !== rowsReqId) return;
+      if (!data) {
+        msg.textContent = 'Нет интернета, а данные для работы без него ещё не загружены. ' +
+                          'Откройте «Записи» один раз при включённом интернете.';
+        return;
+      }
+    }
+
+    rowsTotal = data.total;
+    lastRowsKey = selKey; // список построен для этого выбора
+    if (!data.rows.length && !more) {
+      msg.textContent = (offline ? 'Без интернета: ' : '') + 'по запросу «' + descr + '» записей нет';
+      return;
+    }
+    pendingEdits = {};
+    readQueue().forEach(function(e) { if (e.kind === 'edit') pendingEdits[e.row] = e; });
+    data.rows.forEach(function(r) {
+      const e = pendingEdits[r.n];
+      if (e) { r.g = e.sip; r.h = e.tip; r.i = e.code; r.j = e.plomba; r.k = e.geo; r.l = e.note; }
+      renderRow(list, r);
+    });
+    rowsLoaded += data.rows.length;
+    refreshPhotoBadges();
+    msg.textContent = (offline ? 'Без интернета: показано ' : 'Показано ') + rowsLoaded + ' из ' + rowsTotal + ' — ' + descr;
+
+    if (rowsLoaded < rowsTotal) {
+      const btn = document.createElement('button');
+      btn.id = 'moreBtn';
+      btn.type = 'button';
+      btn.textContent = 'Показать ещё (' + (rowsTotal - rowsLoaded) + ')';
+      btn.addEventListener('click', function() { loadRows(true); });
+      list.appendChild(btn);
     }
   }
 
@@ -623,6 +736,14 @@
       '<label>Примечание</label>' +
       '<textarea id="e_note_' + r.n + '" rows="2">' + esc(r.l) + '</textarea>' +
 
+      '<label>Фото (количество справа)</label>' +
+      '<div class="inline photos">' +
+        '<button type="button" onclick="pickPhoto(' + r.n + ', \'cam\')">📷 Фото</button>' +
+        '<button type="button" onclick="pickPhoto(' + r.n + ', \'gal\')">🖼 Из галереи</button>' +
+        '<input type="text" class="photoCnt" id="e_photos_' + r.n + '" value="' + ((formPhotos[r.n] || []).length) + ' шт." readonly>' +
+        '<button type="button" class="clr" onclick="clearPhotos(' + r.n + ')">✖</button>' +
+      '</div>' +
+
       '<div style="margin-top:10px;">' +
         '<button type="button" onclick="saveEdit(' + r.n + ')">Сохранить</button>' +
         '<button type="button" style="background:#888;" onclick="closeEdit(' + r.n + ')">Отмена</button>' +
@@ -652,10 +773,42 @@
     });
   }
 
+  // правка стоит в очереди на телефоне; у одной строки хранится только последняя
+  function queueEdit(p) {
+    const q = readQueue().filter(function(e) { return !(e.kind === 'edit' && e.row === p.row); });
+    q.push(makeEntry('edit', p));
+    writeQueue(q);
+  }
+  function dropQueuedEdit(n) {
+    writeQueue(readQueue().filter(function(e) { return !(e.kind === 'edit' && e.row === n); }));
+  }
+  function markRowSent(n) {
+    const st = document.getElementById('rowStatus_' + n);
+    if (st) { st.textContent = 'Сохранено ✓'; st.classList.remove('pending'); }
+  }
+
+  // применяем правку к данным в памяти и к экрану (форму закрываем, список не перезагружаем)
+  function applyEditLocally(n, p, text, pending) {
+    const r = rowsCache[n];
+    if (r) {
+      r.g = p.sip;    r.h = p.tip;  r.i = p.code;
+      r.j = p.plomba; r.k = p.geo;  r.l = p.note;
+    }
+    snapPatch(n, { g: p.sip, h: p.tip, i: p.code, j: p.plomba, k: p.geo, l: p.note });
+    closeEdit(n);
+    const det = document.getElementById('details_' + n);
+    if (det && r) fillDetails(det, r);
+    const st = document.getElementById('rowStatus_' + n);
+    if (st) {
+      st.textContent = text;
+      st.classList.toggle('pending', !!pending);
+      const item = st.parentNode && st.parentNode.parentNode;
+      if (item) item.classList.toggle('saved', !r || isFilled(r));
+    }
+  }
+
   async function saveEdit(n) {
-    const payload = {
-      kind: 'edit',
-      secret: SECRET_KEY,
+    const p = {
       row: n,
       sip:    document.getElementById('e_sip_' + n).value,
       tip:    document.getElementById('e_tip_' + n).value,
@@ -666,39 +819,365 @@
     };
     if (!authOk) { setStatus('Нет доступа'); return; }
     setStatus('Сохраняю…');
-    try {
-      const answer = await post(payload);
-      if (answer.indexOf('ERR: AUTH') === 0) { setAuth(false, answer.slice(5)); return; }
 
-      // принимаем и «OK», и старый JSON-ответ {"ok":true}
-      let saved = answer.indexOf('OK') === 0;
-      if (!saved) {
-        try { saved = JSON.parse(answer).ok === true; } catch (e) {}
-      }
-      if (!saved) {
-        setStatus('Ошибка сохранения: ' + answer);
-        return;
-      }
-      setStatus('Сохранено ✓');
-      // список не перезагружаем: обновляем данные в памяти и закрываем форму
-      const r = rowsCache[n];
-      if (r) {
-        r.g = payload.sip;   r.h = payload.tip;  r.i = payload.code;
-        r.j = payload.plomba; r.k = payload.geo; r.l = payload.note;
-      }
-      closeEdit(n);
-      const det = document.getElementById('details_' + n);
-      if (det && r) fillDetails(det, r);
-      const st = document.getElementById('rowStatus_' + n);
-      if (st) {
-        st.textContent = 'Сохранено ✓';
-        if (st.parentNode && st.parentNode.parentNode) st.parentNode.parentNode.classList.toggle('saved', !r || isFilled(r));
-      }
-      setStatus('');
+    let answer;
+    try {
+      answer = await post(Object.assign({ kind: 'edit' }, p));
     } catch (e) {
-      setStatus('Нет сети — правка не сохранена');
+      // нет сети: правка сохраняется на телефоне в очередь и уйдёт, когда сеть появится
+      queueEdit(p);
+      applyEditLocally(n, p, '⏳ Сохранено на телефоне, уйдёт при появлении сети', true);
+      setStatus('Нет сети — правка сохранена на телефоне.');
+      await commitPhotos(n);
+      return;
     }
+
+    if (answer.indexOf('ERR: AUTH') === 0) { setAuth(false, answer.slice(5)); return; }
+
+    // принимаем и «OK», и старый JSON-ответ {"ok":true}
+    let saved = answer.indexOf('OK') === 0;
+    if (!saved) {
+      try { saved = JSON.parse(answer).ok === true; } catch (e) {}
+    }
+    if (!saved) {
+      setStatus('Ошибка сохранения: ' + answer);
+      return;
+    }
+    dropQueuedEdit(n); // более старая правка этой строки из очереди больше не нужна
+    applyEditLocally(n, p, 'Сохранено ✓', false);
+    setStatus('');
+    await commitPhotos(n);
   }
+
+  // ===== Фото: выбор, сжатие, хранение на телефоне (IndexedDB) и отправка на Google Диск =====
+  const formPhotos = {};   // номер строки → [Blob, ...]: выбрано в форме, ещё не сохранено
+  let photoTarget = null;  // строка, для которой сейчас выбираются фото
+
+  function pickPhoto(n, mode) {
+    photoTarget = n;
+    document.getElementById(mode === 'cam' ? 'photoCam' : 'photoGal').click();
+  }
+
+  function updatePhotoCount(n) {
+    const el = document.getElementById('e_photos_' + n);
+    if (el) el.value = (formPhotos[n] || []).length + ' шт.';
+  }
+
+  function clearPhotos(n) {
+    delete formPhotos[n];
+    updatePhotoCount(n);
+  }
+
+  // уменьшаем фото (до 1600 px, JPEG): так они быстрее уходят и занимают меньше места на телефоне
+  function shrinkImage(file) {
+    return new Promise(function(resolve, reject) {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = function() {
+        const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+        const w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        c.getContext('2d').drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        c.toBlob(function(b) { b ? resolve(b) : reject(new Error('toBlob')); }, 'image/jpeg', 0.75);
+      };
+      img.onerror = function() { URL.revokeObjectURL(url); reject(new Error('image')); };
+      img.src = url;
+    });
+  }
+
+  async function onPhotosChosen(input) {
+    const n = photoTarget;
+    const files = Array.prototype.slice.call(input.files || []);
+    input.value = '';
+    if (n === null || !files.length) return;
+    const cnt = document.getElementById('e_photos_' + n);
+    if (cnt) cnt.value = '…';
+    for (let i = 0; i < files.length; i++) {
+      try {
+        const blob = await shrinkImage(files[i]);
+        (formPhotos[n] = formPhotos[n] || []).push(blob);
+      } catch (e) {
+        setStatus('Не удалось обработать фото');
+      }
+    }
+    updatePhotoCount(n);
+  }
+
+  function blobToBase64(blob) {
+    return new Promise(function(resolve, reject) {
+      const r = new FileReader();
+      r.onload = function() { resolve(String(r.result).split(',')[1] || ''); };
+      r.onerror = reject;
+      r.readAsDataURL(blob);
+    });
+  }
+
+  // --- IndexedDB: фото ждут здесь, пока не уйдут на сервер ---
+  function openDB() {
+    return new Promise(function(resolve, reject) {
+      const rq = indexedDB.open('scannerDB', 2);
+      rq.onupgradeneeded = function() {
+        const db = rq.result;
+        if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('rows')) db.createObjectStore('rows', { keyPath: 'n' });
+        if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'k' });
+      };
+      rq.onsuccess = function() { resolve(rq.result); };
+      rq.onerror = function() { reject(rq.error); };
+    });
+  }
+  function idbTx(store, mode, fn) {
+    return openDB().then(function(db) {
+      return new Promise(function(resolve, reject) {
+        const tx = db.transaction(store, mode);
+        const rq = fn(tx.objectStore(store));
+        tx.oncomplete = function() { resolve(rq && rq.result); };
+        tx.onerror = tx.onabort = function() { reject(tx.error); };
+      });
+    });
+  }
+  function photoTx(mode, fn) { return idbTx('photos', mode, fn); }
+  function photoPut(rec) { return photoTx('readwrite', function(s) { return s.put(rec); }); }
+  function photoDel(id) { return photoTx('readwrite', function(s) { return s['delete'](id); }); }
+  function photoAll() {
+    return photoTx('readonly', function(s) { return s.getAll(); }).then(function(a) {
+      return (a || []).sort(function(x, y) { return x.createdAt - y.createdAt; });
+    });
+  }
+
+  function newPhotoId() {
+    return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  }
+
+  // при «Сохранить» фото сначала кладутся в память телефона, затем уходят на Диск
+  async function commitPhotos(n) {
+    const list = formPhotos[n] || [];
+    if (!list.length) return;
+    try {
+      for (let i = 0; i < list.length; i++) {
+        await photoPut({ id: newPhotoId(), row: n, blob: list[i], createdAt: Date.now() });
+      }
+      delete formPhotos[n];
+    } catch (e) {
+      setStatus('Не удалось сохранить фото на телефоне');
+      return;
+    }
+    refreshPhotoBadges();
+    flushPhotos();
+  }
+
+  let photoFlushing = false;
+  async function flushPhotos() {
+    if (!authOk || photoFlushing) return;
+    photoFlushing = true;
+    try {
+      const all = await photoAll();
+      for (let i = 0; i < all.length; i++) {
+        const rec = all[i];
+        let answer;
+        try {
+          answer = await post({
+            kind: 'photo', row: rec.row, photoId: rec.id,
+            mime: rec.blob.type || 'image/jpeg', data: await blobToBase64(rec.blob)
+          });
+        } catch (e) {
+          setStatus('Нет сети — фото остались на телефоне.');
+          break;
+        }
+        if (answer.indexOf('OK') === 0) {
+          await photoDel(rec.id);
+          addLinkLocally(rec.row, answer.slice(2).trim());
+          const el = document.getElementById('photoStatus_' + rec.row);
+          if (el) el.dataset.sent = '1';
+        } else if (answer.indexOf('ERR: AUTH') === 0) {
+          setAuth(false, answer.slice(5));
+          break;
+        } else {
+          setStatus('Сервер отказал в загрузке фото: ' + answer); // фото остаётся на телефоне
+        }
+      }
+    } catch (e) { /* IndexedDB недоступна */ }
+    photoFlushing = false;
+    refreshPhotoBadges();
+  }
+
+  // новая ссылка сразу появляется в деталях записи
+  function addLinkLocally(row, url) {
+    if (!url) return;
+    const r = rowsCache[row];
+    if (r) {
+      const cur = String(r.m === undefined || r.m === null ? '' : r.m);
+      if (cur.split('\n').indexOf(url) < 0) {
+        r.m = cur ? cur + '\n' + url : url;
+        const det = document.getElementById('details_' + row);
+        if (det) fillDetails(det, r);
+      }
+    }
+    // и в локальную копию записей (не дублируя ссылку)
+    snapPatch(row, function(rec) {
+      const cur = String(rec.m === undefined || rec.m === null ? '' : rec.m);
+      return cur.split('\n').indexOf(url) >= 0 ? {} : { m: cur ? cur + '\n' + url : url };
+    });
+  }
+
+  // пометка рядом с кнопкой «Редактировать»: сколько фото ждут отправки / отправлены
+  async function refreshPhotoBadges() {
+    const m = {};
+    try {
+      (await photoAll()).forEach(function(r) { m[r.row] = (m[r.row] || 0) + 1; });
+    } catch (e) {}
+    document.querySelectorAll('[id^="photoStatus_"]').forEach(function(el) {
+      const c = m[el.id.slice(12)] || 0; // 12 = длина «photoStatus_»
+      if (c) {
+        el.textContent = '⏳ Фото ждут отправки: ' + c;
+        el.classList.add('pending');
+      } else if (el.dataset.sent === '1') {
+        el.textContent = 'Фото отправлены ✓';
+        el.classList.remove('pending');
+      } else {
+        el.textContent = '';
+        el.classList.remove('pending');
+      }
+    });
+  }
+
+  // ===== Офлайн-данные: копия записей на телефоне (IndexedDB), чтобы список и поиск работали без интернета =====
+  const SYNC_MAX_AGE = 6 * 3600 * 1000; // автообновление копии, если ей больше 6 часов
+  let localRows = null;                 // копия в памяти на время работы приложения
+  let syncing = false;
+
+  function normKey(s) {
+    return String(s === undefined || s === null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+  function snapAll() { return idbTx('rows', 'readonly', function(s) { return s.getAll(); }); }
+  function metaGet(k) {
+    return idbTx('meta', 'readonly', function(s) { return s.get(k); }).then(function(x) { return x ? x.v : null; });
+  }
+  function metaSet(k, v) { return idbTx('meta', 'readwrite', function(s) { return s.put({ k: k, v: v }); }); }
+
+  function snapReplace(rows) {
+    return openDB().then(function(db) {
+      return new Promise(function(resolve, reject) {
+        const tx = db.transaction('rows', 'readwrite');
+        const st = tx.objectStore('rows');
+        st.clear();
+        rows.forEach(function(r) { st.put(r); });
+        tx.oncomplete = resolve;
+        tx.onerror = tx.onabort = function() { reject(tx.error); };
+      });
+    });
+  }
+
+  // правка/фото попадают и в локальную копию, чтобы без интернета запись показывалась актуальной
+  function snapPatch(n, patch) {
+    const apply = function(rec) {
+      Object.assign(rec, typeof patch === 'function' ? patch(rec) : patch);
+      rec._k = null; // пересчитать поисковый кэш
+      return rec;
+    };
+    if (localRows) {
+      const m = localRows.find(function(r) { return r.n === n; });
+      if (m) apply(m);
+    }
+    return openDB().then(function(db) {
+      return new Promise(function(resolve) {
+        const tx = db.transaction('rows', 'readwrite');
+        const st = tx.objectStore('rows');
+        const g = st.get(n);
+        g.onsuccess = function() {
+          if (g.result) { const rec = apply(g.result); delete rec._k; st.put(rec); }
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = tx.onabort = resolve;
+      });
+    }).catch(function() {});
+  }
+
+  async function getLocalRows() {
+    if (!localRows) {
+      try { localRows = await snapAll(); } catch (e) { localRows = []; }
+    }
+    return localRows;
+  }
+
+  // та же логика отбора, что и на сервере: РЭС = C, «ПС Фидер» = D + E, № ТП = F, поиск по A–L
+  async function localRowsPage(q, res, ps, tp, offset) {
+    const all = await getLocalRows();
+    if (!all.length) return null;
+    const nRes = normKey(res), nPs = normKey(ps), nTp = normKey(tp);
+    const words = normKey(q).split(' ').filter(Boolean);
+    const matched = all.filter(function(r) {
+      if (!r._k) {
+        r._k = [normKey(r.c), normKey(r.d + ' ' + r.e), normKey(r.f),
+                normKey([r.a, r.b, r.c, r.d, r.e, r.f, r.g, r.h, r.i, r.j, r.k, r.l].join(' '))];
+      }
+      if (nRes && r._k[0] !== nRes) return false;
+      if (nPs && r._k[1] !== nPs) return false;
+      if (nTp && r._k[2] !== nTp) return false;
+      for (let i = 0; i < words.length; i++) {
+        if (r._k[3].indexOf(words[i]) < 0) return false;
+      }
+      return true;
+    });
+    return { total: matched.length, rows: matched.slice(offset, offset + PAGE_SIZE) };
+  }
+
+  function fmtTime(ts) {
+    return new Date(ts).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+
+  async function refreshSyncInfo() {
+    const el = document.getElementById('syncInfo');
+    if (!el || syncing) return;
+    let ts = null, cnt = 0;
+    try { ts = await metaGet('lastSync'); cnt = (await getLocalRows()).length; } catch (e) {}
+    el.textContent = ts ? 'Для работы без интернета: ' + cnt + ' записей, обновлено ' + fmtTime(ts)
+                        : 'Данные для работы без интернета ещё не загружены.';
+  }
+
+  // скачиваем все записи порциями и сохраняем на телефоне
+  async function syncRows() {
+    if (!authOk || syncing) return;
+    const el = document.getElementById('syncInfo');
+    if (!navigator.onLine) { if (el) el.textContent = 'Нет интернета — обновить нельзя.'; return; }
+    syncing = true;
+    let ok = false;
+    try {
+      let all = [], total = Infinity;
+      while (all.length < total) {
+        if (el) el.textContent = 'Загрузка для работы без интернета: ' + all.length + (isFinite(total) ? ' из ' + total : '') + '…';
+        const text = await post({ kind: 'sync', offset: all.length, limit: 2000 });
+        if (text.indexOf('ERR: AUTH') === 0) { setAuth(false, text.slice(5)); return; }
+        if (text.indexOf('ERR:') === 0) throw new Error(text);
+        const d = JSON.parse(text);
+        if (!d || !Array.isArray(d.rows)) throw new Error('bad response');
+        if (!d.rows.length) break;
+        all = all.concat(d.rows);
+        total = d.total;
+      }
+      await snapReplace(all);
+      await metaSet('lastSync', Date.now());
+      localRows = null;
+      ok = true;
+    } catch (e) {
+      if (el) el.textContent = 'Не удалось обновить данные для работы без интернета.';
+    } finally {
+      syncing = false;
+    }
+    if (ok) refreshSyncInfo();
+  }
+
+  async function maybeSync() {
+    try {
+      const ts = await metaGet('lastSync');
+      if (!ts || Date.now() - ts > SYNC_MAX_AGE) syncRows();
+    } catch (e) { syncRows(); }
+  }
+
+  // когда сеть появилась — отправляем накопленное
+  window.addEventListener('online', function() { flushQueue(); maybeSync(); });
 
   restoreLists();
   initAuth();
