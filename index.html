@@ -56,6 +56,16 @@
   #rowsSearch { width: 100%; box-sizing: border-box; padding: 12px; font-size: 16px;
                 border: 1px solid #ccc; border-radius: 8px; margin-bottom: 8px; }
 
+  /* Камера для фото внутри приложения (без перехода в системную камеру) */
+  #camBox { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            z-index: 400; background: #000; flex-direction: column; }
+  #camBox video { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: #000; }
+  #camBar { display: flex; align-items: center; gap: 8px; padding: 10px;
+            padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); background: #111; }
+  #camBar button { margin: 0; flex: 1; }
+  #camBar #camDone { background: #188038; }
+  #camBar #camCnt { color: #fff; min-width: 70px; text-align: center; font-size: 16px; }
+
   /* Вход */
   #authBox { margin: 6px 0 10px; }
   #authBox input { width: 100%; box-sizing: border-box; padding: 12px; font-size: 16px;
@@ -126,6 +136,15 @@
          onchange="onPhotosChosen(this)">
   <input type="file" id="photoGal" accept="image/*" multiple style="display:none"
          onchange="onPhotosChosen(this)">
+
+  <div id="camBox">
+    <video id="camVideo" playsinline autoplay muted></video>
+    <div id="camBar">
+      <button type="button" id="camShot" onclick="camShot()">📸 Снять</button>
+      <span id="camCnt">0 шт.</span>
+      <button type="button" id="camDone" onclick="closeCam()">Готово</button>
+    </div>
+  </div>
 
   <div id="scannerBox">
     <video id="video" playsinline></video>
@@ -855,8 +874,70 @@
 
   function pickPhoto(n, mode) {
     photoTarget = n;
-    document.getElementById(mode === 'cam' ? 'photoCam' : 'photoGal').click();
+    if (mode === 'cam' && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      openCam(n); // снимаем внутри приложения
+    } else {
+      document.getElementById(mode === 'cam' ? 'photoCam' : 'photoGal').click();
+    }
   }
+
+  // --- Камера внутри приложения ---
+  // Системное приложение камеры на Android часто выгружает страницу из памяти, и приложение перезапускается.
+  // Съёмка через встроенную камеру (как у сканера кодов) этого избегает.
+  let camStream = null;
+  let camRow = null;
+
+  async function openCam(n) {
+    stopScanner(); // камера занята сканером — освобождаем
+    camRow = n;
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+        audio: false
+      });
+    } catch (e) {
+      // нет доступа к камере: запасной вариант — системная камера
+      document.getElementById('photoCam').click();
+      return;
+    }
+    const v = document.getElementById('camVideo');
+    v.srcObject = camStream;
+    try { await v.play(); } catch (e) {}
+    document.getElementById('camCnt').textContent = (formPhotos[n] || []).length + ' шт.';
+    document.getElementById('camBox').style.display = 'flex';
+  }
+
+  function closeCam() {
+    if (camStream) {
+      camStream.getTracks().forEach(function(t) { t.stop(); });
+      camStream = null;
+    }
+    const v = document.getElementById('camVideo');
+    v.srcObject = null;
+    document.getElementById('camBox').style.display = 'none';
+    if (camRow !== null) updatePhotoCount(camRow);
+  }
+
+  function camShot() {
+    const v = document.getElementById('camVideo');
+    if (!v.videoWidth || camRow === null) return;
+    const n = camRow;
+    const k = Math.min(1, 1600 / Math.max(v.videoWidth, v.videoHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(v.videoWidth * k);
+    c.height = Math.round(v.videoHeight * k);
+    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    c.toBlob(function(b) {
+      if (!b) return;
+      (formPhotos[n] = formPhotos[n] || []).push(b);
+      document.getElementById('camCnt').textContent = formPhotos[n].length + ' шт.';
+    }, 'image/jpeg', 0.75);
+  }
+
+  // если приложение свернули — выключаем камеру
+  document.addEventListener('visibilitychange', function() {
+    if (document.hidden && camStream) closeCam();
+  });
 
   function updatePhotoCount(n) {
     const el = document.getElementById('e_photos_' + n);
