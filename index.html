@@ -28,7 +28,7 @@
   .rowItem.open .rowHead::after { content: ' ▴'; }
   .rowBody { display: none; padding: 10px 12px; border-top: 1px solid #eee; font-size: 14px; }
   .rowItem.open .rowBody { display: block; }
-  .rowBody div { margin: 4px 0; }
+  .rowBody div { margin: 4px 0; white-space: pre-wrap; } /* переводы строк в значениях видны */
   .rowBody b { color: #555; font-weight: 600; }
 
   .editPanel { display: none; margin: 0; padding: 10px; border-top: 1px solid #ddd;
@@ -73,11 +73,27 @@
   .editPanel .saveStatus.err { color: #d93025; }
   .editPanel .saveStatus.ok { color: #188038; font-weight: 600; }
 
+  /* Путевые */
+  .wbLabel { display: block; font-size: 13px; color: #555; margin: 8px 0 2px; }
+  .wbField { width: 100%; box-sizing: border-box; padding: 10px; font-size: 16px;
+             border: 1px solid #ccc; border-radius: 8px; background: #f6f8fa; }
+  .wbField:not([readonly]) { background: #fff; }
+  .wbErr { color: #d93025; font-size: 13px; min-height: 16px; }
+  .wbOk { color: #188038; font-size: 14px; font-weight: 600; }
+  .wbRow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .wbRow button { width: auto; margin: 0; padding: 8px 14px; }
+  .wbRow button.clr { background: #888; }
+  .wbRow input.photoCnt { flex: 0 0 78px; width: 78px; text-align: center; }
+  .invalid { border: 2px solid #c00 !important; }
+
   /* Вход */
   #authBox { margin: 6px 0 10px; }
   #authBox input { width: 100%; box-sizing: border-box; padding: 12px; font-size: 16px;
                    border: 1px solid #ccc; border-radius: 8px; margin-bottom: 8px; }
   #authBox button { margin: 0 0 6px; }
+  #authBox textarea { width: 100%; box-sizing: border-box; padding: 12px; font-size: 16px; font-family: inherit;
+                      border: 1px solid #ccc; border-radius: 8px; margin-bottom: 8px; }
+  #infoBox label { display: block; font-size: 13px; color: #555; margin: 2px 0 4px; }
   #listsBox select { width: 100%; box-sizing: border-box; padding: 12px; font-size: 16px;
                      border: 1px solid #ccc; border-radius: 8px; margin-bottom: 8px; background: #fff; }
   #listsBox select:disabled { background: #f1f3f4; color: #888; }
@@ -123,19 +139,24 @@
   <div id="authBox">
     <input type="text" id="userName" placeholder="Фамилия" autocomplete="username">
     <input type="password" id="userPass" placeholder="Пароль" autocomplete="current-password">
+    <div id="infoBox">
+      <label for="userInfo">Информация о новом пользователе и номер Вашего телефона для связи</label>
+      <textarea id="userInfo" rows="3"></textarea>
+    </div>
     <button id="loginBtn" onclick="login()">Войти</button>
     <button id="registerBtn" onclick="register()" style="background:#5f6368;">Зарегистрироваться</button>
     <div id="authMsg"></div>
     <a id="logoutLink" href="#" onclick="logout(); return false;">Сменить пользователя</a>
   </div>
 
-  <div id="listsBox">
+  <div id="listsBox" style="display:none">
     <select id="selRes" onchange="buildLists(val('selRes'), '', '')" disabled></select>
     <select id="selPs" onchange="buildLists(val('selRes'), val('selPs'), '')" disabled></select>
     <select id="selTp" onchange="saveSel()" disabled></select>
   </div>
 
-  <button id="rowsBtn" onclick="openRowsList()" disabled>📋 Записи</button>
+  <button id="rowsBtn" onclick="openRowsList()" style="display:none" disabled>📋 Записи</button>
+  <button id="waybillBtn" onclick="openWaybill()" style="display:none" disabled>🚗 Путевые</button>
   <button id="flushBtn" onclick="flushQueue()" disabled>↻ Отправить накопленное</button>
   <input type="file" id="photo" accept="image/*" style="display:none"
          onchange="handleText(this)">
@@ -143,6 +164,64 @@
          onchange="onPhotosChosen(this)">
   <input type="file" id="photoGal" accept="image/*" multiple style="display:none"
          onchange="onPhotosChosen(this)">
+
+  <div id="waybillBox" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%;
+       background:rgba(0,0,0,.4); z-index:200; overflow-y:auto;">
+    <div style="background:#fff; min-height:100%; padding:16px; box-sizing:border-box;">
+      <button style="background:#888; margin-bottom:10px;" onclick="closeWaybill()">Закрыть</button>
+      <h3 style="margin:6px 0 10px;">Путевые</h3>
+      <div id="wbMsg" style="font-size:13px; color:#555; margin:4px 0;"></div>
+      <div id="wbForm" style="display:none">
+        <label class="wbLabel">Фамилия</label>
+        <input type="text" id="wbFio" class="wbField" readonly>
+        <label class="wbLabel">Автомобиль</label>
+        <select id="wbCar" class="wbField" onchange="wbChangeCar()"></select>
+        <label class="wbLabel">Спидометр</label>
+        <input type="text" id="wbOdo" class="wbField" readonly>
+        <label class="wbLabel">Остаток в баке, л.</label>
+        <input type="text" id="wbOst" class="wbField" readonly>
+        <label class="wbLabel">Норма расхода</label>
+        <input type="text" id="wbNorm" class="wbField" readonly>
+
+        <label class="wbLabel">Дата путевого листа</label>
+        <input type="date" id="wbDate" class="wbField" onchange="wbCheckDate(true)">
+        <div id="wbDateMsg" class="wbErr"></div>
+
+        <label class="wbLabel">Маршрут</label>
+        <input type="text" id="wbRoute" class="wbField" list="wbRoutes" autocomplete="off" placeholder="Выберите или введите">
+        <datalist id="wbRoutes"></datalist>
+
+        <label class="wbLabel">Заправлено с карты, л.</label>
+        <input type="number" id="wbCard" class="wbField" step="0.01" inputmode="decimal" oninput="wbRecalc()">
+        <label class="wbLabel">Заправлено за наличные, л.</label>
+        <input type="number" id="wbCash" class="wbField" step="0.01" inputmode="decimal" oninput="wbRecalc()">
+        <label class="wbLabel">Сумма по чеку, руб.</label>
+        <input type="number" id="wbSum" class="wbField" step="0.01" inputmode="decimal">
+
+        <label class="wbLabel">Фото чека (литры за наличные и сумма должны быть заполнены)</label>
+        <div class="wbRow">
+          <button type="button" onclick="wbPick('cam')">📷 Фото</button>
+          <button type="button" onclick="wbPick('gal')">🖼 Из галереи</button>
+          <input type="text" class="wbField photoCnt" id="e_photos_wb" value="0 шт." readonly>
+          <button type="button" class="clr" onclick="clearPhotos('wb')">✖</button>
+        </div>
+        <div id="wbPhotoMsg" class="wbErr"></div>
+
+        <label class="wbLabel">Конечный километраж, км.</label>
+        <input type="number" id="wbEnd" class="wbField" inputmode="decimal" oninput="wbRecalc()">
+        <div id="wbKmMsg" class="wbErr"></div>
+        <label class="wbLabel">Пробег, км.</label>
+        <input type="text" id="wbRun" class="wbField" readonly>
+        <label class="wbLabel">Израсходовано, л.</label>
+        <input type="text" id="wbUsed" class="wbField" readonly>
+        <label class="wbLabel">Остаток в баке после поездки, л.</label>
+        <input type="text" id="wbRest" class="wbField" readonly>
+
+        <div id="wbSaveMsg" class="wbErr" style="margin-top:8px;"></div>
+        <button type="button" id="wbSave" onclick="wbSave()" disabled>Сохранить путевой лист</button>
+      </div>
+    </div>
+  </div>
 
   <div id="camBox">
     <video id="camVideo" playsinline autoplay muted></video>
@@ -202,6 +281,9 @@
 
   // --- Вход: фамилия и пароль (проверяются по листу «Сотрудники») ---
   const LS_USER = 'authUser', LS_PASS = 'authPass', LS_OK = 'authOk';
+  const LS_PROFILE = 'authProfile', LS_WAYBILL = 'waybillData';
+  // права и данные сотрудника с листа «Сотрудники»: ФИО (D), автомобиль (G), блок «Записи» (E), блок «Путевые» (F)
+  let profile = { fio: '', car: '', records: false, waybill: false };
   let authOk = false;
   let session = null; // {user, pass} — проверенные данные
 
@@ -218,7 +300,7 @@
   // без подтверждённого доступа всё неактивно
   function setAuth(ok, msg) {
     authOk = ok;
-    ['rowsBtn', 'flushBtn'].forEach(function(id) {
+    ['rowsBtn', 'flushBtn', 'waybillBtn'].forEach(function(id) {
       document.getElementById(id).disabled = !ok;
     });
     const m = document.getElementById('authMsg');
@@ -226,12 +308,32 @@
     m.className = ok ? 'ok' : 'err';
     // при подтверждённом доступе поле пароля и кнопка «Войти» скрыты
     document.getElementById('userPass').style.display = ok ? 'none' : '';
+    document.getElementById('infoBox').style.display = ok ? 'none' : '';
     document.getElementById('loginBtn').style.display = ok ? 'none' : '';
     document.getElementById('registerBtn').style.display = ok ? 'none' : '';
     document.getElementById('userName').readOnly = ok;
     document.getElementById('logoutLink').style.display = ok ? 'inline' : 'none';
     buildLists(val('selRes'), val('selPs'), val('selTp')); // списки активны только при доступе
-    if (!ok) { lastRowsKey = null; stopScanner(); closeRowsList(); }
+    applyProfile();
+    if (!ok) { lastRowsKey = null; stopScanner(); closeRowsList(); closeWaybill(); }
+  }
+
+  // какие блоки показывать: по галочке E — связанные списки и «Записи», по F — «Путевые»
+  function applyProfile() {
+    const showRec = authOk && profile.records;
+    const showWay = authOk && profile.waybill;
+    document.getElementById('listsBox').style.display = showRec ? '' : 'none';
+    document.getElementById('rowsBtn').style.display = showRec ? '' : 'none';
+    document.getElementById('waybillBtn').style.display = showWay ? '' : 'none';
+  }
+
+  function parseProfile(answer) {
+    try {
+      const p = JSON.parse(answer.slice(2).trim());
+      return { fio: p.fio || '', car: p.car || '', records: !!p.records, waybill: !!p.waybill };
+    } catch (e) {
+      return { fio: '', car: '', records: true, waybill: false }; // сервер старой версии: прежнее поведение
+    }
   }
 
   // выход: стираем сохранённые данные и снова показываем поля входа
@@ -240,8 +342,14 @@
     localStorage.removeItem(LS_USER);
     localStorage.removeItem(LS_PASS);
     localStorage.removeItem(LS_OK);
+    localStorage.removeItem(LS_PROFILE);
+    localStorage.removeItem(LS_WAYBILL);
+    profile = { fio: '', car: '', records: false, waybill: false };
+    wbRaw = null;
+    wbInfo = null;
     document.getElementById('userName').value = '';
     document.getElementById('userPass').value = '';
+    document.getElementById('userInfo').value = '';
     document.getElementById('rowsSearch').value = '';
     listData = [];
     localStorage.removeItem(LS_LISTS);
@@ -257,20 +365,26 @@
     const user = document.getElementById('userName').value.trim();
     const pass = document.getElementById('userPass').value;
     if (!user || !pass) { setAuth(false, 'Введите фамилию и пароль'); return; }
+    const info = document.getElementById('userInfo').value.trim();
+    if (kind === 'register' && !info) {
+      setAuth(false, 'Заполните информацию о новом пользователе и номер телефона для связи');
+      return;
+    }
     const m = document.getElementById('authMsg');
     m.className = '';
     m.textContent = 'Проверяю…';
     try {
-      const answer = await post({ kind: kind }, { user: user, pass: pass });
+      const answer = await post(kind === 'register' ? { kind: kind, info: info } : { kind: kind }, { user: user, pass: pass });
       if (answer.indexOf('OK') === 0) {
         session = { user: user, pass: pass };
         localStorage.setItem(LS_USER, user);
         localStorage.setItem(LS_PASS, pass);
         localStorage.setItem(LS_OK, '1');
+        profile = parseProfile(answer); // права на блоки проверяются при каждой загрузке
+        localStorage.setItem(LS_PROFILE, JSON.stringify(profile));
         setAuth(true, 'Доступ подтверждён ✓');
         flushQueue();
-        loadLists();
-        maybeSync();
+        if (profile.records) { loadLists(); maybeSync(); }
       } else {
         session = null;
         // заявка принята, ждём галочку администратора: запоминаем ввод,
@@ -293,6 +407,7 @@
                    pass === localStorage.getItem(LS_PASS);
       if (same) {
         session = { user: user, pass: pass };
+        try { profile = JSON.parse(localStorage.getItem(LS_PROFILE) || 'null') || profile; } catch (e2) {}
         setAuth(true, 'Нет сети — используются сохранённые данные');
       } else {
         setAuth(false, 'Нет сети: пароль нужно проверить при подключении к интернету');
@@ -415,6 +530,8 @@
       } else if (answer.indexOf('ERR: AUTH') === 0) {
         setAuth(false, answer.slice(5));
         setStatus('Доступ закрыт — запись осталась в очереди.');
+      } else if (answer.indexOf('ERR: DENIED') === 0) {
+        setStatus('Нет доступа к блоку — запись осталась в очереди.');
       } else if (answer.indexOf('ERR:') === 0) {
         q.shift();
         writeQueue(q);
@@ -753,7 +870,7 @@
       '</div>' +
 
       '<label>Пломба</label>' +
-      '<input type="text" id="e_plomba_' + r.n + '" value="' + esc(r.j) + '">' +
+      '<textarea id="e_plomba_' + r.n + '" rows="2">' + esc(r.j) + '</textarea>' +
 
       '<label>Геолокация</label>' +
       '<div class="inline">' +
@@ -863,7 +980,7 @@
       sip:    document.getElementById('e_sip_' + n).value,
       tip:    document.getElementById('e_tip_' + n).value,
       code:   document.getElementById('e_code_' + n).value.trim(),
-      plomba: document.getElementById('e_plomba_' + n).value,
+      plomba: document.getElementById('e_plomba_' + n).value.trim(),
       geo:    document.getElementById('e_geo_' + n).value.trim(),
       note:   document.getElementById('e_note_' + n).value.trim()
     };
@@ -1092,19 +1209,24 @@
         const rec = all[i];
         let answer;
         try {
-          answer = await post({
-            kind: 'photo', row: rec.row, photoId: rec.id,
+          const body = {
+            photoId: rec.id,
             mime: rec.blob.type || 'image/jpeg', data: await blobToBase64(rec.blob)
-          });
+          };
+          answer = await post(rec.type === 'check'
+            ? Object.assign({ kind: 'checkphoto' }, rec.meta, body)   // фото чека («Путевые»)
+            : Object.assign({ kind: 'photo', row: rec.row }, body));   // фото записи
         } catch (e) {
           setStatus('Нет сети — фото остались на телефоне.');
           break;
         }
         if (answer.indexOf('OK') === 0) {
           await photoDel(rec.id);
-          addLinkLocally(rec.row, answer.slice(2).trim());
-          const el = document.getElementById('photoStatus_' + rec.row);
-          if (el) el.dataset.sent = '1';
+          if (rec.type !== 'check') {
+            addLinkLocally(rec.row, answer.slice(2).trim());
+            const el = document.getElementById('photoStatus_' + rec.row);
+            if (el) el.dataset.sent = '1';
+          }
         } else if (answer.indexOf('ERR: AUTH') === 0) {
           setAuth(false, answer.slice(5));
           break;
@@ -1288,6 +1410,313 @@
       const ts = await metaGet('lastSync');
       if (!ts || Date.now() - ts > SYNC_MAX_AGE) syncRows();
     } catch (e) { syncRows(); }
+  }
+
+  // ===== Путевые: фамилия (Сотрудники, D), автомобиль (Сотрудники, G), данные по машине (лист «а/м») =====
+  let wbRaw = null;       // данные по автомобилю с сервера (или из сохранённых на телефоне)
+  let wbInfo = null;      // те же данные с учётом путевых, которые ещё не отправлены
+  let wbDateOk = false, wbKmOk = false;
+
+  function round2(x) { return Math.round(x * 100) / 100; }
+  function wbNum(id) {
+    const n = parseFloat(String(document.getElementById(id).value).replace(',', '.'));
+    return isFinite(n) ? n : NaN;
+  }
+  function wbF(v) {
+    const n = parseFloat(String(v === undefined || v === null ? '' : v).replace(',', '.'));
+    return isFinite(n) ? n : 0;
+  }
+
+  // остаток, спидометр и последняя дата после путевого листа e
+  function wbApply(info, e) {
+    const rashod = (wbF(e.end) - info.odo) * info.norma / 100;
+    return Object.assign({}, info, {
+      odo: wbF(e.end),
+      ost: info.ost + wbF(e.card) + wbF(e.cash) - rashod,
+      lastDate: e.date
+    });
+  }
+  function wbCompute() {
+    let info = Object.assign({}, wbRaw);
+    readQueue().forEach(function(e) {
+      if (e.kind === 'waybillSave' && (!e.car || e.car === info.car)) info = wbApply(info, e);
+    });
+    wbInfo = info;
+  }
+
+  function openWaybill() {
+    if (!authOk || !profile.waybill) return;
+    document.getElementById('waybillBox').style.display = 'block';
+    loadWaybill();
+  }
+  function closeWaybill() {
+    document.getElementById('waybillBox').style.display = 'none';
+  }
+
+  async function loadWaybill() {
+    const msg = document.getElementById('wbMsg');
+    const form = document.getElementById('wbForm');
+    msg.textContent = 'Загрузка…';
+    let data = null, offline = false;
+    if (navigator.onLine) {
+      try {
+        const text = await post({ kind: 'waybill' });
+        if (text.indexOf('ERR: AUTH') === 0) { setAuth(false, text.slice(5)); return; }
+        if (text.indexOf('ERR:') === 0) {
+          form.style.display = 'none';
+          msg.textContent = text.replace(/^ERR:\s*(DENIED:\s*)?/, '');
+          return;
+        }
+        data = JSON.parse(text);
+        localStorage.setItem(LS_WAYBILL, text);
+      } catch (e) { data = null; }
+    }
+    if (!data) {
+      try { data = JSON.parse(localStorage.getItem(LS_WAYBILL) || 'null'); } catch (e) {}
+      offline = !!data;
+    }
+    if (!data) {
+      form.style.display = 'none';
+      msg.textContent = 'Нет интернета, данные по автомобилю ещё не загружены.';
+      return;
+    }
+    if (!data.car) {
+      form.style.display = 'none';
+      msg.textContent = 'Автомобиль не указан (лист «Сотрудники», столбец G).';
+      return;
+    }
+    if (!data.found) {
+      form.style.display = 'none';
+      msg.textContent = 'Автомобиль «' + data.car + '» не найден на листе «а/м».';
+      return;
+    }
+    wbRaw = data;
+    msg.textContent = offline ? 'Без интернета: данные от последней загрузки.' : '';
+    form.style.display = '';
+    wbRender();
+  }
+
+  // выбор другого автомобиля: данные пересчитываются, выбор запоминается в «Сотрудники», столбец G
+  async function wbChangeCar() {
+    const sel = document.getElementById('wbCar');
+    const msg = document.getElementById('wbMsg');
+    const newCar = sel.value;
+    if (!wbInfo || newCar === wbInfo.car) return;
+    if (!navigator.onLine) {
+      sel.value = wbInfo.car;
+      msg.textContent = 'Сменить автомобиль можно только при подключении к интернету.';
+      return;
+    }
+    msg.textContent = 'Загрузка данных автомобиля…';
+    try {
+      const text = await post({ kind: 'waybill', car: newCar });
+      if (text.indexOf('ERR: AUTH') === 0) { setAuth(false, text.slice(5)); return; }
+      if (text.indexOf('ERR:') === 0) throw new Error(text.replace(/^ERR:\s*(DENIED:\s*)?/, ''));
+      const data = JSON.parse(text);
+      if (!data.found) throw new Error('Автомобиль «' + newCar + '» не найден на листе «а/м».');
+      wbRaw = data;
+      localStorage.setItem(LS_WAYBILL, text);
+      profile.car = data.car;
+      localStorage.setItem(LS_PROFILE, JSON.stringify(profile));
+      document.getElementById('wbEnd').value = '';
+      msg.textContent = '';
+      wbRender();
+    } catch (e) {
+      sel.value = wbInfo.car;
+      msg.textContent = 'Не удалось сменить автомобиль: ' + (e.message || e);
+    }
+  }
+
+  function todayStr() {
+    const t = new Date();
+    return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+  }
+
+  function wbRender() {
+    wbCompute();
+    const i = wbInfo;
+    document.getElementById('wbFio').value = profile.fio || '';
+    // список автомобилей для выбора (лист «а/м»)
+    const sel = document.getElementById('wbCar');
+    const cars = (i.cars || []).slice();
+    if (cars.indexOf(i.car) < 0) cars.unshift(i.car);
+    sel.innerHTML = '';
+    cars.forEach(function(c) {
+      const o = document.createElement('option');
+      o.value = o.textContent = c;
+      sel.appendChild(o);
+    });
+    sel.value = i.car;
+    document.getElementById('wbOdo').value = i.odo;
+    document.getElementById('wbOst').value = round2(i.ost);
+    document.getElementById('wbNorm').value = i.norma;
+    const dl = document.getElementById('wbRoutes');
+    dl.innerHTML = '';
+    (i.routes || []).forEach(function(r) {
+      const o = document.createElement('option');
+      o.value = r;
+      dl.appendChild(o);
+    });
+    const d = document.getElementById('wbDate');
+    if (!d.value) d.value = todayStr();
+    updatePhotoCount('wb');
+    wbCheckDate(false);
+    wbRecalc();
+  }
+
+  function wbUpdateSave() {
+    document.getElementById('wbSave').disabled = !(authOk && wbDateOk && wbKmOk);
+  }
+
+  // дата должна быть позже даты последней путёвки
+  function wbCheckDate(clear) {
+    const el = document.getElementById('wbDate');
+    const msg = document.getElementById('wbDateMsg');
+    const last = wbInfo ? wbInfo.lastDate : '';
+    let ok = !!el.value;
+    msg.textContent = '';
+    el.classList.remove('invalid');
+    if (el.value && last && el.value <= last) {
+      msg.textContent = 'Дата должна быть больше последней: ' + last.split('-').reverse().join('.');
+      el.classList.add('invalid');
+      ok = false;
+      if (clear) el.value = '';
+    }
+    wbDateOk = ok;
+    wbUpdateSave();
+    return ok;
+  }
+
+  // пробег = конечный км − спидометр; расход = пробег × норма / 100; остаток = остаток + заправки − расход
+  function wbRecalc() {
+    const i = wbInfo;
+    const msg = document.getElementById('wbKmMsg');
+    const endEl = document.getElementById('wbEnd');
+    ['wbRun', 'wbUsed', 'wbRest'].forEach(function(id) { document.getElementById(id).value = ''; });
+    msg.textContent = '';
+    endEl.classList.remove('invalid');
+    let ok = false;
+    const end = wbNum('wbEnd');
+    if (i && isFinite(end)) {
+      if (end <= i.odo) {
+        msg.textContent = 'Конечный километраж должен быть больше спидометра: ' + i.odo;
+        endEl.classList.add('invalid');
+      } else {
+        const run = end - i.odo;
+        const rashod = run * i.norma / 100;
+        const card = wbNum('wbCard'), cash = wbNum('wbCash');
+        document.getElementById('wbRun').value = round2(run);
+        document.getElementById('wbUsed').value = round2(rashod);
+        document.getElementById('wbRest').value = round2(i.ost + (isFinite(card) ? card : 0) + (isFinite(cash) ? cash : 0) - rashod);
+        ok = true;
+      }
+    }
+    wbKmOk = ok;
+    wbUpdateSave();
+    return ok;
+  }
+
+  // фото чека можно прикладывать, когда заполнены литры за наличные и сумма
+  function wbPhotoFieldsOk() {
+    const bad = {
+      wbCash: !(wbNum('wbCash') >= 1),
+      wbSum: !(wbNum('wbSum') >= 1)
+    };
+    Object.keys(bad).forEach(function(id) { document.getElementById(id).classList.toggle('invalid', bad[id]); });
+    const list = [];
+    if (bad.wbCash) list.push('Заправлено за наличные, л.');
+    if (bad.wbSum) list.push('Сумма по чеку, руб.');
+    document.getElementById('wbPhotoMsg').textContent = list.length ? 'Заполните: ' + list.join(', ') : '';
+    return !list.length;
+  }
+  function wbPick(mode) {
+    if (!wbPhotoFieldsOk()) return;
+    pickPhoto('wb', mode);
+  }
+
+  async function commitCheckPhotos(meta) {
+    const list = formPhotos['wb'] || [];
+    if (!list.length) return;
+    try {
+      for (let i = 0; i < list.length; i++) {
+        await photoPut({ id: newPhotoId(), row: 'wb', type: 'check', meta: meta, blob: list[i], createdAt: Date.now() });
+      }
+      delete formPhotos['wb'];
+      updatePhotoCount('wb');
+    } catch (e) {
+      document.getElementById('wbSaveMsg').textContent = 'Не удалось сохранить фото чека на телефоне';
+      return;
+    }
+    refreshPhotoBadges();
+    flushPhotos();
+  }
+
+  async function wbSave() {
+    const msg = document.getElementById('wbSaveMsg');
+    msg.className = 'wbErr';
+    if (!authOk || !profile.waybill || !wbInfo) return;
+    if (!wbCheckDate(false) || !wbRecalc()) { msg.textContent = 'Проверьте дату и конечный километраж.'; return; }
+    const photos = (formPhotos['wb'] || []).length;
+    if (photos && !wbPhotoFieldsOk()) { msg.textContent = 'Для фото чека заполните литры за наличные и сумму.'; return; }
+
+    const g = function(id) { return document.getElementById(id).value; };
+    const fields = {
+      date: g('wbDate'), car: wbInfo.car, route: g('wbRoute').trim(),
+      card: g('wbCard'), cash: g('wbCash'), sum: g('wbSum'), end: g('wbEnd')
+    };
+    const entry = makeEntry('waybillSave', fields);
+    const meta = { date: fields.date, liters: fields.cash, sum: fields.sum, car: fields.car };
+    const saveBtn = document.getElementById('wbSave');
+    saveBtn.disabled = true;
+    msg.className = '';
+    msg.textContent = 'Сохраняю…';
+
+    // если раньше сохранённые без сети листы ещё не ушли — этот идёт следом, чтобы не нарушить порядок
+    const queued = readQueue().some(function(e) { return e.kind === 'waybillSave'; });
+    let answer = null;
+    if (!queued) {
+      try { answer = await post(entry); } catch (e) { answer = null; }
+    }
+
+    if (answer === null) {
+      const q = readQueue();
+      q.push(entry);
+      writeQueue(q);
+      await commitCheckPhotos(meta);
+      msg.className = 'wbOk';
+      msg.textContent = queued
+        ? 'Путевой лист добавлен в очередь после ранее сохранённых.'
+        : 'Нет сети — путевой лист сохранён на телефоне и уйдёт при появлении сети.';
+      wbAfterSave();
+      flushQueue();
+      return;
+    }
+    if (answer.indexOf('ERR: AUTH') === 0) { setAuth(false, answer.slice(5)); return; }
+    if (answer.indexOf('OK') !== 0) {
+      msg.className = 'wbErr';
+      msg.textContent = 'Ошибка сохранения: ' + answer.replace(/^ERR:\s*(DENIED:\s*)?/, '');
+      wbUpdateSave();
+      return;
+    }
+    // сохранено на сервере: обновляем данные по автомобилю и сохранённую копию
+    wbRaw = wbApply(wbRaw, fields);
+    try { localStorage.setItem(LS_WAYBILL, JSON.stringify(wbRaw)); } catch (e) {}
+    await commitCheckPhotos(meta);
+    msg.className = 'wbOk';
+    msg.textContent = 'Путевой лист сохранён ✓';
+    wbAfterSave();
+  }
+
+  // после сохранения очищаем поля заправки и километража, остальное пересчитываем
+  function wbAfterSave() {
+    ['wbCard', 'wbCash', 'wbSum', 'wbEnd'].forEach(function(id) {
+      const el = document.getElementById(id);
+      el.value = '';
+      el.classList.remove('invalid');
+    });
+    document.getElementById('wbPhotoMsg').textContent = '';
+    document.getElementById('wbDate').value = todayStr();
+    wbRender();
   }
 
   // когда сеть появилась — отправляем накопленное
