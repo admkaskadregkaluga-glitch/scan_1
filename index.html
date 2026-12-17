@@ -198,7 +198,7 @@
         <label class="wbLabel">Сумма по чеку, руб.</label>
         <input type="number" id="wbSum" class="wbField" step="0.01" inputmode="decimal">
 
-        <label class="wbLabel">Фото чека (литры за наличные и сумма должны быть заполнены)</label>
+        <label class="wbLabel">Фото чека — одна фотография (литры за наличные и сумма должны быть заполнены)</label>
         <div class="wbRow">
           <button type="button" onclick="wbPick('cam')">📷 Фото</button>
           <button type="button" onclick="wbPick('gal')">🖼 Из галереи</button>
@@ -514,22 +514,37 @@
     flushQueue();
   }
 
+  // к путёвке из очереди добавляется её фото чека (оно хранится на телефоне)
+  async function withPhoto(entry) {
+    if (!entry.photoId) return entry;
+    try {
+      const rec = await photoGet(entry.photoId);
+      if (rec && rec.blob) {
+        return Object.assign({}, entry, { photoData: await blobToBase64(rec.blob), photoMime: rec.blob.type || 'image/jpeg' });
+      }
+    } catch (e) {}
+    return entry;
+  }
+
   function flushQueue() {
     if (!authOk) return;
     flushPhotos();
     const q = readQueue();
     if (!q.length) return;
-    post(q[0])
+    withPhoto(q[0]).then(function(body) { return post(body); })
     .then(function(answer) {
       if (answer.indexOf('OK') === 0) {
         const sent = q.shift();
         writeQueue(q);
+        if (sent && sent.photoId) photoDel(sent.photoId).then(refreshPhotoBadges).catch(function() {});
         if (sent && sent.kind === 'edit') markRowSent(sent.row);
         setStatus('Отправлено ✅' + (q.length ? ' (в очереди ещё: ' + q.length + ')' : ''));
         if (q.length) flushQueue();
       } else if (answer.indexOf('ERR: AUTH') === 0) {
         setAuth(false, answer.slice(5));
         setStatus('Доступ закрыт — запись осталась в очереди.');
+      } else if (answer.indexOf('ERR: PHOTO') === 0) {
+        setStatus('Фото чека не загружено — путевой лист остался в очереди: ' + answer.slice(11));
       } else if (answer.indexOf('ERR: DENIED') === 0) {
         setStatus('Нет доступа к блоку — запись осталась в очереди.');
       } else if (answer.indexOf('ERR:') === 0) {
@@ -1024,6 +1039,7 @@
 
   function pickPhoto(n, mode) {
     photoTarget = n;
+    document.getElementById('photoGal').multiple = (n !== 'wb'); // фото чека — одна
     if (mode === 'cam' && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
       openCam(n); // снимаем внутри приложения
     } else {
@@ -1079,8 +1095,10 @@
     c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
     c.toBlob(function(b) {
       if (!b) return;
-      (formPhotos[n] = formPhotos[n] || []).push(b);
+      if (n === 'wb') formPhotos[n] = [b];              // чек — одна фотография: новая заменяет прежнюю
+      else (formPhotos[n] = formPhotos[n] || []).push(b);
       document.getElementById('camCnt').textContent = formPhotos[n].length + ' шт.';
+      if (n === 'wb') closeCam();
     }, 'image/jpeg', 0.75);
   }
 
@@ -1133,6 +1151,7 @@
         setStatus('Не удалось обработать фото');
       }
     }
+    if (n === 'wb' && formPhotos[n] && formPhotos[n].length > 1) formPhotos[n] = formPhotos[n].slice(-1); // остаётся одна
     updatePhotoCount(n);
   }
 
@@ -1171,6 +1190,7 @@
   }
   function photoTx(mode, fn) { return idbTx('photos', mode, fn); }
   function photoPut(rec) { return photoTx('readwrite', function(s) { return s.put(rec); }); }
+  function photoGet(id) { return photoTx('readonly', function(s) { return s.get(id); }); }
   function photoDel(id) { return photoTx('readwrite', function(s) { return s['delete'](id); }); }
   function photoAll() {
     return photoTx('readonly', function(s) { return s.getAll(); }).then(function(a) {
@@ -1207,6 +1227,7 @@
       const all = await photoAll();
       for (let i = 0; i < all.length; i++) {
         const rec = all[i];
+        if (rec.type === 'wbcheck') continue; // уйдёт вместе с путёвкой из очереди
         let answer;
         try {
           const body = {
@@ -1218,6 +1239,7 @@
             : Object.assign({ kind: 'photo', row: rec.row }, body));   // фото записи
         } catch (e) {
           setStatus('Нет сети — фото остались на телефоне.');
+          if (rec.type === 'check') wbPhotoStatus('⏳ Нет сети — фото чека ждут отправки.', 'wait');
           break;
         }
         if (answer.indexOf('OK') === 0) {
@@ -1226,12 +1248,17 @@
             addLinkLocally(rec.row, answer.slice(2).trim());
             const el = document.getElementById('photoStatus_' + rec.row);
             if (el) el.dataset.sent = '1';
+          } else {
+            wbPhotoStatus('Фото чека загружено ✓', 'ok');
           }
         } else if (answer.indexOf('ERR: AUTH') === 0) {
           setAuth(false, answer.slice(5));
           break;
         } else {
           setStatus('Сервер отказал в загрузке фото: ' + answer); // фото остаётся на телефоне
+          if (rec.type === 'check') {
+            wbPhotoStatus('Фото чека не загружено: ' + answer.replace(/^ERR:\s*(DENIED:\s*)?/, ''), 'err');
+          }
         }
       }
     } catch (e) { /* IndexedDB недоступна */ }
@@ -1264,6 +1291,9 @@
     try {
       (await photoAll()).forEach(function(r) { m[r.row] = (m[r.row] || 0) + 1; });
     } catch (e) {}
+    const wbc = m['wb'] || 0; // фото чеков, ожидающие отправки
+    if (wbc && wbPhotoKind !== 'err') wbPhotoStatus('⏳ Фото чека ждут отправки: ' + wbc, 'wait');
+    else if (!wbc && wbPhotoKind === 'wait') wbPhotoStatus('', '');
     document.querySelectorAll('[id^="photoStatus_"]').forEach(function(el) {
       const c = m[el.id.slice(12)] || 0; // 12 = длина «photoStatus_»
       if (c) {
@@ -1629,26 +1659,19 @@
     document.getElementById('wbPhotoMsg').textContent = list.length ? 'Заполните: ' + list.join(', ') : '';
     return !list.length;
   }
+  // состояние отправки фото чека показывается прямо в форме (общая строка внизу страницы закрыта окном)
+  let wbPhotoKind = '';
+  function wbPhotoStatus(text, kind) {
+    const el = document.getElementById('wbPhotoMsg');
+    if (!el) return;
+    wbPhotoKind = kind;
+    el.textContent = text;
+    el.className = kind === 'ok' ? 'wbOk' : kind === 'wait' ? '' : 'wbErr';
+  }
+
   function wbPick(mode) {
     if (!wbPhotoFieldsOk()) return;
     pickPhoto('wb', mode);
-  }
-
-  async function commitCheckPhotos(meta) {
-    const list = formPhotos['wb'] || [];
-    if (!list.length) return;
-    try {
-      for (let i = 0; i < list.length; i++) {
-        await photoPut({ id: newPhotoId(), row: 'wb', type: 'check', meta: meta, blob: list[i], createdAt: Date.now() });
-      }
-      delete formPhotos['wb'];
-      updatePhotoCount('wb');
-    } catch (e) {
-      document.getElementById('wbSaveMsg').textContent = 'Не удалось сохранить фото чека на телефоне';
-      return;
-    }
-    refreshPhotoBadges();
-    flushPhotos();
   }
 
   async function wbSave() {
@@ -1656,8 +1679,8 @@
     msg.className = 'wbErr';
     if (!authOk || !profile.waybill || !wbInfo) return;
     if (!wbCheckDate(false) || !wbRecalc()) { msg.textContent = 'Проверьте дату и конечный километраж.'; return; }
-    const photos = (formPhotos['wb'] || []).length;
-    if (photos && !wbPhotoFieldsOk()) { msg.textContent = 'Для фото чека заполните литры за наличные и сумму.'; return; }
+    const blob = (formPhotos['wb'] || [])[0] || null; // фото чека — одна
+    if (blob && !wbPhotoFieldsOk()) { msg.textContent = 'Для фото чека заполните литры за наличные и сумму.'; return; }
 
     const g = function(id) { return document.getElementById(id).value; };
     const fields = {
@@ -1665,7 +1688,7 @@
       card: g('wbCard'), cash: g('wbCash'), sum: g('wbSum'), end: g('wbEnd')
     };
     const entry = makeEntry('waybillSave', fields);
-    const meta = { date: fields.date, liters: fields.cash, sum: fields.sum, car: fields.car };
+    if (blob) entry.photoId = newPhotoId();
     const saveBtn = document.getElementById('wbSave');
     saveBtn.disabled = true;
     msg.className = '';
@@ -1675,14 +1698,30 @@
     const queued = readQueue().some(function(e) { return e.kind === 'waybillSave'; });
     let answer = null;
     if (!queued) {
-      try { answer = await post(entry); } catch (e) { answer = null; }
+      try {
+        const body = blob
+          ? Object.assign({}, entry, { photoData: await blobToBase64(blob), photoMime: blob.type || 'image/jpeg' })
+          : entry;
+        answer = await post(body);
+      } catch (e) { answer = null; }
     }
 
     if (answer === null) {
+      // нет сети: путёвка и фото чека ждут на телефоне и уйдут вместе
+      if (blob) {
+        try {
+          await photoPut({ id: entry.photoId, row: 'wb', type: 'wbcheck', blob: blob, createdAt: Date.now() });
+        } catch (e) {
+          msg.className = 'wbErr';
+          msg.textContent = 'Не удалось сохранить фото чека на телефоне.';
+          wbUpdateSave();
+          return;
+        }
+      }
       const q = readQueue();
       q.push(entry);
       writeQueue(q);
-      await commitCheckPhotos(meta);
+      refreshPhotoBadges();
       msg.className = 'wbOk';
       msg.textContent = queued
         ? 'Путевой лист добавлен в очередь после ранее сохранённых.'
@@ -1701,9 +1740,8 @@
     // сохранено на сервере: обновляем данные по автомобилю и сохранённую копию
     wbRaw = wbApply(wbRaw, fields);
     try { localStorage.setItem(LS_WAYBILL, JSON.stringify(wbRaw)); } catch (e) {}
-    await commitCheckPhotos(meta);
     msg.className = 'wbOk';
-    msg.textContent = 'Путевой лист сохранён ✓';
+    msg.textContent = blob ? 'Путевой лист и фото чека сохранены ✓' : 'Путевой лист сохранён ✓';
     wbAfterSave();
   }
 
@@ -1715,6 +1753,8 @@
       el.classList.remove('invalid');
     });
     document.getElementById('wbPhotoMsg').textContent = '';
+    wbPhotoKind = '';
+    delete formPhotos['wb']; // фото чека ушло (или ждёт отправки вместе с путёвкой)
     document.getElementById('wbDate').value = todayStr();
     wbRender();
   }
