@@ -87,6 +87,8 @@
   .invalid { border: 2px solid #c00 !important; }
 
   /* Новое задание */
+  textarea.autogrow { resize: none; overflow: hidden; white-space: pre-wrap;
+                      overflow-wrap: anywhere; word-wrap: break-word; line-height: 1.3; }
   #newTaskBox { margin-top: 12px; }
   #newTaskBtn { background: #188038; }
   #newTaskBox .editPanel { display: none; }
@@ -1817,7 +1819,7 @@
 
       '<label>Адрес абонента (выберите из списка этой ТП или введите свой)</label>' +
       '<select id="nt_addrSel" onchange="ntPickAddr(this)"><option value="">Загрузка списка адресов…</option></select>' +
-      '<textarea id="nt_addr" rows="2" placeholder="Выбранный адрес можно отредактировать"></textarea>' +
+      '<textarea id="nt_addr" class="autogrow" rows="1" oninput="autoGrow(this)" placeholder="Выбранный адрес можно отредактировать"></textarea>' +
       '<label>ФИО абонента</label><input type="text" id="nt_fio">' +
 
       '<label>СИП (шаг 0,5)</label><input type="number" step="0.5" id="nt_sip">' +
@@ -1839,8 +1841,16 @@
       '</div>';
     document.getElementById('newTaskBox').classList.add('open');
     document.getElementById('rowsList').classList.add('editMode'); // остальные записи на время скрыты
+    autoGrow(document.getElementById('nt_addr'));
     loadAddresses(res, psf, tp);
     document.getElementById('newTaskPanel').scrollIntoView({ block: 'start' });
+  }
+
+  // поле растёт вместе с текстом (слова переносятся)
+  function autoGrow(el) {
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = el.scrollHeight + 'px';
   }
 
   // выбранный в списке адрес копируется в поле ниже, где его можно отредактировать
@@ -1849,6 +1859,7 @@
     const t = document.getElementById('nt_addr');
     t.value = sel.value;
     t.classList.remove('invalid');
+    autoGrow(t);
     t.focus();
   }
 
