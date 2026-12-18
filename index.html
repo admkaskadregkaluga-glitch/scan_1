@@ -86,6 +86,18 @@
   .wbRow input.photoCnt { flex: 0 0 78px; width: 78px; text-align: center; }
   .invalid { border: 2px solid #c00 !important; }
 
+  /* Обрезка фото чека */
+  #cropBox { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+             z-index: 450; background: #000; flex-direction: column; }
+  #cropHint { color: #fff; text-align: center; padding: 10px; font-size: 14px; }
+  #cropWrap { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  #cropCanvas { touch-action: none; }
+  #cropBar { display: flex; gap: 8px; padding: 10px;
+             padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); background: #111; }
+  #cropBar button { margin: 0; flex: 1; padding: 12px 6px; font-size: 15px; }
+  #cropBar .sec { background: #5f6368; }
+  #cropBar .ok { background: #188038; }
+
   /* Новое задание */
   textarea.autogrow { resize: none; overflow: hidden; white-space: pre-wrap;
                       overflow-wrap: anywhere; word-wrap: break-word; line-height: 1.3; }
@@ -208,7 +220,7 @@
         <label class="wbLabel">Сумма по чеку, руб.</label>
         <input type="number" id="wbSum" class="wbField" step="0.01" inputmode="decimal">
 
-        <label class="wbLabel">Фото чека — одна фотография (литры за наличные и сумма должны быть заполнены)</label>
+        <label class="wbLabel">Фото чека — одна фотография, перед сохранением обрезается по краям чека (литры за наличные и сумма должны быть заполнены)</label>
         <div class="wbRow">
           <button type="button" onclick="wbPick('cam')">📷 Фото</button>
           <button type="button" onclick="wbPick('gal')">🖼 Из галереи</button>
@@ -230,6 +242,17 @@
         <div id="wbSaveMsg" class="wbErr" style="margin-top:8px;"></div>
         <button type="button" id="wbSave" onclick="wbSave()" disabled>Сохранить путевой лист</button>
       </div>
+    </div>
+  </div>
+
+  <div id="cropBox">
+    <div id="cropHint">Потяните за углы и стороны, чтобы рамка шла по краям чека</div>
+    <div id="cropWrap"><canvas id="cropCanvas"></canvas></div>
+    <div id="cropBar">
+      <button type="button" class="sec" onclick="cropFinish('cancel')">✖ Отмена</button>
+      <button type="button" class="sec" onclick="cropAuto()">Авто</button>
+      <button type="button" class="sec" onclick="cropFinish('full')">Весь кадр</button>
+      <button type="button" class="ok" onclick="cropFinish('ok')">✔ Обрезать</button>
     </div>
   </div>
 
@@ -1105,18 +1128,25 @@
     const v = document.getElementById('camVideo');
     if (!v.videoWidth || camRow === null) return;
     const n = camRow;
-    const k = Math.min(1, 1600 / Math.max(v.videoWidth, v.videoHeight));
+    const k = Math.min(1, (n === 'wb' ? 2400 : 1600) / Math.max(v.videoWidth, v.videoHeight));
     const c = document.createElement('canvas');
     c.width = Math.round(v.videoWidth * k);
     c.height = Math.round(v.videoHeight * k);
     c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
     c.toBlob(function(b) {
       if (!b) return;
-      if (n === 'wb') formPhotos[n] = [b];              // чек — одна фотография: новая заменяет прежнюю
-      else (formPhotos[n] = formPhotos[n] || []).push(b);
+      if (n === 'wb') {
+        // чек — одна фотография: камера закрывается, снимок обрезается по краям чека, новый заменяет прежний
+        closeCam();
+        cropPhoto(b).then(function(out) {
+          if (out) formPhotos['wb'] = [out];
+          updatePhotoCount('wb');
+        });
+        return;
+      }
+      (formPhotos[n] = formPhotos[n] || []).push(b);
       document.getElementById('camCnt').textContent = formPhotos[n].length + ' шт.';
-      if (n === 'wb') closeCam();
-    }, 'image/jpeg', 0.75);
+    }, 'image/jpeg', n === 'wb' ? 0.9 : 0.75);
   }
 
   // если приложение свернули — выключаем камеру
@@ -1158,6 +1188,12 @@
     const files = Array.prototype.slice.call(input.files || []);
     input.value = '';
     if (n === null || !files.length) return;
+    if (n === 'wb') { // чек: одна фотография, сначала обрезка по краям
+      const out = await cropPhoto(files[files.length - 1]);
+      if (out) formPhotos['wb'] = [out];
+      updatePhotoCount('wb');
+      return;
+    }
     const cnt = document.getElementById('e_photos_' + n);
     if (cnt) cnt.value = '…';
     for (let i = 0; i < files.length; i++) {
@@ -1851,6 +1887,221 @@
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = el.scrollHeight + 'px';
+  }
+
+  // ===== Обрезка фото чека по краям =====
+  // Рамка сначала ставится автоматически (светлый чек на тёмном фоне), затем её можно поправить пальцем.
+  let cropState = null;
+
+  // область светлого чека по яркости: порог Оцу, затем самый длинный светлый отрезок по строкам и столбцам
+  function findReceiptBox(gray, w, h) {
+    const hist = new Array(256).fill(0);
+    for (let i = 0; i < gray.length; i++) hist[gray[i]]++;
+    let sum = 0;
+    for (let t = 0; t < 256; t++) sum += t * hist[t];
+    let sB = 0, wB = 0, best = 0, thr = 128;
+    const total = w * h;
+    for (let t = 0; t < 256; t++) {
+      wB += hist[t];
+      if (!wB) continue;
+      const wF = total - wB;
+      if (!wF) break;
+      sB += t * hist[t];
+      const mB = sB / wB, mF = (sum - sB) / wF;
+      const v = wB * wF * (mB - mF) * (mB - mF);
+      if (v > best) { best = v; thr = t; }
+    }
+    const col = new Array(w).fill(0), row = new Array(h).fill(0);
+    let bright = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (gray[y * w + x] > thr) { col[x]++; row[y]++; bright++; }
+      }
+    }
+    if (bright < total * 0.08 || bright > total * 0.85) return null; // чек не отделяется от фона
+    const longest = function(arr, len) {
+      const th = Math.max.apply(null, arr) * 0.4;
+      const gap = Math.max(2, Math.round(len * 0.03));
+      let bestS = -1, bestE = -1, s0 = -1, last = -1;
+      for (let i = 0; i < arr.length; i++) {
+        if (arr[i] >= th) {
+          if (s0 < 0) s0 = i;
+          else if (i - last > gap) { if (last - s0 > bestE - bestS) { bestS = s0; bestE = last; } s0 = i; }
+          last = i;
+        }
+      }
+      if (s0 >= 0 && last - s0 > bestE - bestS) { bestS = s0; bestE = last; }
+      return bestS < 0 ? null : [bestS, bestE + 1];
+    };
+    const cx = longest(col, w), cy = longest(row, h);
+    if (!cx || !cy) return null;
+    const area = (cx[1] - cx[0]) * (cy[1] - cy[0]);
+    if (area < total * 0.12) return null;
+    return { x0: cx[0] / w, x1: cx[1] / w, y0: cy[0] / h, y1: cy[1] / h };
+  }
+
+  function detectReceipt(img) {
+    const iw = img.naturalWidth, ih = img.naturalHeight;
+    const fallback = { x: iw * 0.05, y: ih * 0.05, w: iw * 0.9, h: ih * 0.9 };
+    try {
+      const k = Math.min(1, 300 / Math.max(iw, ih));
+      const w = Math.max(1, Math.round(iw * k)), h = Math.max(1, Math.round(ih * k));
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const g = c.getContext('2d');
+      g.drawImage(img, 0, 0, w, h);
+      const d = g.getImageData(0, 0, w, h).data;
+      const gray = new Uint8Array(w * h);
+      for (let i = 0; i < w * h; i++) gray[i] = (0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2]) | 0;
+      const b = findReceiptBox(gray, w, h);
+      if (!b) return fallback;
+      const px = (b.x1 - b.x0) * 0.015, py = (b.y1 - b.y0) * 0.015; // небольшой запас по краям
+      const x0 = Math.max(0, b.x0 - px), x1 = Math.min(1, b.x1 + px);
+      const y0 = Math.max(0, b.y0 - py), y1 = Math.min(1, b.y1 + py);
+      return { x: x0 * iw, y: y0 * ih, w: (x1 - x0) * iw, h: (y1 - y0) * ih };
+    } catch (e) { return fallback; }
+  }
+
+  // открывает окно обрезки; возвращает обрезанный снимок, null (отмена) или исходный файл (если его не удалось открыть)
+  function cropPhoto(blob) {
+    return new Promise(function(resolve) {
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = function() {
+        cropState = { img: img, url: url, resolve: resolve, rect: detectReceipt(img), s: 1, drag: null };
+        document.getElementById('cropBox').style.display = 'flex';
+        cropLayout();
+      };
+      img.onerror = function() { URL.revokeObjectURL(url); resolve(blob); };
+      img.src = url;
+    });
+  }
+
+  function cropLayout() {
+    const st = cropState;
+    if (!st) return;
+    const wrap = document.getElementById('cropWrap');
+    const cv = document.getElementById('cropCanvas');
+    const iw = st.img.naturalWidth, ih = st.img.naturalHeight;
+    st.s = Math.min(wrap.clientWidth / iw, wrap.clientHeight / ih);
+    cv.width = Math.max(1, Math.round(iw * st.s));
+    cv.height = Math.max(1, Math.round(ih * st.s));
+    cropDraw();
+  }
+
+  function cropDraw() {
+    const st = cropState;
+    if (!st) return;
+    const cv = document.getElementById('cropCanvas');
+    const g = cv.getContext('2d');
+    const r = st.rect, s = st.s;
+    const x = r.x * s, y = r.y * s, w = r.w * s, h = r.h * s;
+    g.clearRect(0, 0, cv.width, cv.height);
+    g.drawImage(st.img, 0, 0, cv.width, cv.height);
+    g.fillStyle = 'rgba(0,0,0,0.55)';           // затемняем всё, что снаружи рамки
+    g.fillRect(0, 0, cv.width, cv.height);
+    g.save();
+    g.beginPath(); g.rect(x, y, w, h); g.clip();
+    g.drawImage(st.img, 0, 0, cv.width, cv.height);
+    g.restore();
+    g.lineWidth = 2; g.strokeStyle = '#ffd400';
+    g.strokeRect(x, y, w, h);
+    g.fillStyle = '#ffd400';
+    cropHandles().forEach(function(p) { g.beginPath(); g.arc(p.x, p.y, 9, 0, 6.2832); g.fill(); });
+  }
+
+  function cropHandles() {
+    const r = cropState.rect, s = cropState.s;
+    const x = r.x * s, y = r.y * s, w = r.w * s, h = r.h * s;
+    return [
+      { k: 'nw', x: x, y: y }, { k: 'n', x: x + w / 2, y: y }, { k: 'ne', x: x + w, y: y },
+      { k: 'e', x: x + w, y: y + h / 2 }, { k: 'se', x: x + w, y: y + h },
+      { k: 's', x: x + w / 2, y: y + h }, { k: 'sw', x: x, y: y + h }, { k: 'w', x: x, y: y + h / 2 }
+    ];
+  }
+
+  function cropPoint(e) {
+    const cv = document.getElementById('cropCanvas');
+    const b = cv.getBoundingClientRect();
+    return { x: (e.clientX - b.left) * cv.width / b.width, y: (e.clientY - b.top) * cv.height / b.height };
+  }
+
+  (function() {
+    const cv = document.getElementById('cropCanvas');
+    const MIN = 40; // минимальный размер рамки, пикселей исходного снимка
+
+    cv.addEventListener('pointerdown', function(e) {
+      const st = cropState;
+      if (!st) return;
+      const p = cropPoint(e);
+      let mode = null, bestD = 32;
+      cropHandles().forEach(function(hd) {
+        const d = Math.hypot(hd.x - p.x, hd.y - p.y);
+        if (d < bestD) { bestD = d; mode = hd.k; }
+      });
+      if (!mode) {
+        const r = st.rect, s = st.s;
+        if (p.x >= r.x * s && p.x <= (r.x + r.w) * s && p.y >= r.y * s && p.y <= (r.y + r.h) * s) mode = 'move';
+      }
+      if (!mode) return;
+      st.drag = { mode: mode, sx: p.x, sy: p.y, r0: Object.assign({}, st.rect) };
+      try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+      e.preventDefault();
+    });
+
+    cv.addEventListener('pointermove', function(e) {
+      const st = cropState;
+      if (!st || !st.drag) return;
+      const p = cropPoint(e);
+      const dx = (p.x - st.drag.sx) / st.s, dy = (p.y - st.drag.sy) / st.s;
+      const iw = st.img.naturalWidth, ih = st.img.naturalHeight, r0 = st.drag.r0, mode = st.drag.mode;
+      const clamp = function(v, a, b) { return Math.max(a, Math.min(b, v)); };
+      if (mode === 'move') {
+        st.rect = { x: clamp(r0.x + dx, 0, iw - r0.w), y: clamp(r0.y + dy, 0, ih - r0.h), w: r0.w, h: r0.h };
+      } else {
+        let x1 = r0.x, y1 = r0.y, x2 = r0.x + r0.w, y2 = r0.y + r0.h;
+        if (mode.indexOf('w') >= 0) x1 = clamp(r0.x + dx, 0, x2 - MIN);
+        if (mode.indexOf('e') >= 0) x2 = clamp(r0.x + r0.w + dx, x1 + MIN, iw);
+        if (mode.indexOf('n') >= 0) y1 = clamp(r0.y + dy, 0, y2 - MIN);
+        if (mode.indexOf('s') >= 0) y2 = clamp(r0.y + r0.h + dy, y1 + MIN, ih);
+        st.rect = { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+      }
+      cropDraw();
+      e.preventDefault();
+    });
+
+    const end = function() { if (cropState) cropState.drag = null; };
+    cv.addEventListener('pointerup', end);
+    cv.addEventListener('pointercancel', end);
+    window.addEventListener('resize', function() { if (cropState) cropLayout(); });
+  })();
+
+  function cropAuto() {
+    if (!cropState) return;
+    cropState.rect = detectReceipt(cropState.img);
+    cropDraw();
+  }
+
+  // action: 'ok' — обрезать по рамке, 'full' — весь кадр, 'cancel' — отказаться от фото
+  async function cropFinish(action) {
+    const st = cropState;
+    if (!st) return;
+    cropState = null;
+    document.getElementById('cropBox').style.display = 'none';
+    let out = null;
+    if (action !== 'cancel') {
+      const r = action === 'full'
+        ? { x: 0, y: 0, w: st.img.naturalWidth, h: st.img.naturalHeight }
+        : st.rect;
+      const k = Math.min(1, 2000 / Math.max(r.w, r.h)); // текст на чеке должен читаться: до 2000 px
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(r.w * k));
+      c.height = Math.max(1, Math.round(r.h * k));
+      c.getContext('2d').drawImage(st.img, r.x, r.y, r.w, r.h, 0, 0, c.width, c.height);
+      out = await new Promise(function(resolve) { c.toBlob(resolve, 'image/jpeg', 0.85); });
+    }
+    URL.revokeObjectURL(st.url);
+    st.resolve(out);
   }
 
   // выбранный в списке адрес копируется в поле ниже, где его можно отредактировать
