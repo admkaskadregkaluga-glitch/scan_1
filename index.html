@@ -86,6 +86,14 @@
   .wbRow input.photoCnt { flex: 0 0 78px; width: 78px; text-align: center; }
   .invalid { border: 2px solid #c00 !important; }
 
+  /* Новое задание */
+  #newTaskBox { margin-top: 12px; }
+  #newTaskBtn { background: #188038; }
+  #newTaskBox .editPanel { display: none; }
+  #newTaskBox.open .editPanel { display: block; border: 1px solid #ddd; border-radius: 8px; }
+  #newTaskBox.open #newTaskBtn { display: none; }
+  #rowsList.editMode ~ #newTaskBox:not(.open) { display: none !important; } /* пока правится запись */
+
   /* Вход */
   #authBox { margin: 6px 0 10px; }
   #authBox input { width: 100%; box-sizing: border-box; padding: 12px; font-size: 16px;
@@ -254,6 +262,10 @@
       </div>
       <div id="rowsMsg" style="font-size:13px; color:#555; margin-bottom:6px;"></div>
       <div id="rowsList"></div>
+      <div id="newTaskBox" style="display:none">
+        <button type="button" id="newTaskBtn" onclick="openNewTask()">➕ Создать новое задание</button>
+        <div class="editPanel" id="newTaskPanel"></div>
+      </div>
     </div>
   </div>
 
@@ -315,6 +327,7 @@
     document.getElementById('logoutLink').style.display = ok ? 'inline' : 'none';
     buildLists(val('selRes'), val('selPs'), val('selTp')); // списки активны только при доступе
     applyProfile();
+    updateNewTaskBtn();
     if (!ok) { lastRowsKey = null; stopScanner(); closeRowsList(); closeWaybill(); }
   }
 
@@ -694,6 +707,7 @@
   function openRowsList() {
     if (!authOk) return;
     refreshSyncInfo();
+    updateNewTaskBtn();
     document.getElementById('rowsBox').style.display = 'block';
     // список пересчитывается только при первом входе или если изменился выбор в зависимых списках;
     // иначе показывается уже построенный (со всеми правками и отметками)
@@ -792,6 +806,7 @@
 
     if (!more) {
       lastRowsKey = null; // пока список не построен заново, считаем его неактуальным
+      updateNewTaskBtn();
       list.innerHTML = '';
       list.classList.remove('editMode');
       rowsCache = {};
@@ -1361,6 +1376,18 @@
     }).catch(function() {});
   }
 
+  function snapAdd(r) {
+    if (localRows) localRows.push(r);
+    return openDB().then(function(db) {
+      return new Promise(function(resolve) {
+        const tx = db.transaction('rows', 'readwrite');
+        tx.objectStore('rows').put(Object.assign({}, r, { _k: undefined }));
+        tx.oncomplete = resolve;
+        tx.onerror = tx.onabort = resolve;
+      });
+    }).catch(function() {});
+  }
+
   async function getLocalRows() {
     if (!localRows) {
       try { localRows = await snapAll(); } catch (e) { localRows = []; }
@@ -1757,6 +1784,134 @@
     delete formPhotos['wb']; // фото чека ушло (или ждёт отправки вместе с путёвкой)
     document.getElementById('wbDate').value = todayStr();
     wbRender();
+  }
+
+  // ===== Создание нового задания: новая строка на листе «Данные» =====
+  // РЭС, ПС, фидер и ТП берутся из выбранных списков; адрес, ФИО и остальное заполняются
+  function psFeederParts(res, psf, tp) {
+    const row = listData.find(function(r) { return r[0] === res && r[1] === psf && r[2] === tp; }) ||
+                listData.find(function(r) { return r[0] === res && r[1] === psf; });
+    if (row && row[3] !== undefined && row[4] !== undefined) return { ps: row[3], feeder: row[4] };
+    const m = /^(.*\S)\s+(\S+)$/.exec(psf); // запасной вариант: «ПС Галкино ф-15» -> «ПС Галкино» + «ф-15»
+    return m ? { ps: m[1], feeder: m[2] } : { ps: psf, feeder: '' };
+  }
+
+  // кнопка видна в конце списка, если выбран последний список (№ ТП)
+  function updateNewTaskBtn() {
+    const box = document.getElementById('newTaskBox');
+    if (!box) return;
+    const show = authOk && profile.records && !!val('selTp');
+    box.style.display = show ? '' : 'none';
+    if (!show) closeNewTask();
+  }
+
+  function openNewTask() {
+    const res = val('selRes'), psf = val('selPs'), tp = val('selTp');
+    if (!tp) return;
+    const p = psFeederParts(res, psf, tp);
+    document.getElementById('newTaskPanel').innerHTML =
+      '<label>РЭС</label><input type="text" id="nt_res" value="' + esc(res) + '" readonly>' +
+      '<label>ПС</label><input type="text" id="nt_ps" value="' + esc(p.ps) + '" readonly>' +
+      '<label>№ Фидера</label><input type="text" id="nt_feeder" value="' + esc(p.feeder) + '" readonly>' +
+      '<label>№ ТП</label><input type="text" id="nt_tp" value="' + esc(tp) + '" readonly>' +
+
+      '<label>Адрес абонента</label><textarea id="nt_addr" rows="2"></textarea>' +
+      '<label>ФИО абонента</label><input type="text" id="nt_fio">' +
+
+      '<label>СИП (шаг 0,5)</label><input type="number" step="0.5" id="nt_sip">' +
+      '<label>Тип</label><select id="nt_tip"><option value=""></option>' +
+        '<option value="СИП">СИП</option><option value="Голый">Голый</option></select>' +
+      '<label>Штрихкод или QR код</label>' +
+      '<div class="inline"><input type="text" id="e_code_nt" readonly>' +
+        '<button type="button" onclick="editScan(\'nt\')">📷</button></div>' +
+      '<label>Пломба</label><textarea id="nt_plomba" rows="2"></textarea>' +
+      '<label>Геолокация</label>' +
+      '<div class="inline"><input type="text" id="e_geo_nt" readonly>' +
+        '<button type="button" onclick="editGeo(\'nt\')">📍</button></div>' +
+      '<label>Примечание</label><textarea id="nt_note" rows="2"></textarea>' +
+
+      '<div class="saveStatus" id="nt_status"></div>' +
+      '<div style="margin-top:4px;">' +
+        '<button type="button" onclick="createTask()">Создать</button>' +
+        '<button type="button" style="background:#888;" onclick="closeNewTask()">Отмена</button>' +
+      '</div>';
+    document.getElementById('newTaskBox').classList.add('open');
+    document.getElementById('rowsList').classList.add('editMode'); // остальные записи на время скрыты
+    document.getElementById('newTaskPanel').scrollIntoView({ block: 'start' });
+  }
+
+  function closeNewTask() {
+    const box = document.getElementById('newTaskBox');
+    if (box) box.classList.remove('open');
+    const list = document.getElementById('rowsList');
+    if (list) list.classList.remove('editMode');
+  }
+
+  async function createTask() {
+    const g = function(id) { return document.getElementById(id).value; };
+    const st = document.getElementById('nt_status');
+    const say = function(text, kind) { st.textContent = text; st.className = 'saveStatus' + (kind ? ' ' + kind : ''); };
+    const addrEl = document.getElementById('nt_addr');
+    addrEl.classList.remove('invalid');
+    if (!addrEl.value.trim()) {
+      addrEl.classList.add('invalid');
+      say('Заполните адрес абонента', 'err');
+      return;
+    }
+    if (!authOk) { say('Нет доступа', 'err'); return; }
+
+    const f = {
+      addr: addrEl.value.trim(), fio: g('nt_fio').trim(),
+      res: g('nt_res'), ps: g('nt_ps'), feeder: g('nt_feeder'), tp: g('nt_tp'),
+      sip: g('nt_sip'), tip: g('nt_tip'), code: g('e_code_nt').trim(),
+      plomba: g('nt_plomba').trim(), geo: g('e_geo_nt').trim(), note: g('nt_note').trim()
+    };
+    const entry = makeEntry('create', f);
+    const buttons = document.getElementById('newTaskPanel').querySelectorAll('button');
+    const busy = function(b) { buttons.forEach(function(x) { x.disabled = b; }); };
+    busy(true);
+    say('Создаю…');
+
+    let answer = null;
+    try { answer = await post(entry); } catch (e) { answer = null; }
+
+    if (answer === null) {
+      // нет сети: задание ждёт в очереди на телефоне и будет создано при появлении сети
+      const q = readQueue();
+      q.push(entry);
+      writeQueue(q);
+      say('Нет сети — задание сохранено на телефоне и будет создано при появлении сети.', 'ok');
+      setTimeout(closeNewTask, 1500);
+      return;
+    }
+    if (answer.indexOf('ERR: AUTH') === 0) { setAuth(false, answer.slice(5)); return; }
+    if (answer.indexOf('OK') !== 0) {
+      say('Ошибка: ' + answer.replace(/^ERR:\s*(DENIED:\s*)?/, ''), 'err');
+      busy(false);
+      return;
+    }
+
+    // создано: показываем новое задание первым в списке и добавляем в копию записей на телефоне
+    const row = parseInt(answer.slice(2), 10);
+    if (row) {
+      const r = { n: row, a: f.addr, b: f.fio, c: f.res, d: f.ps, e: f.feeder, f: f.tp,
+                  g: f.sip, h: f.tip, i: f.code, j: f.plomba, k: f.geo, l: f.note, m: '' };
+      const list = document.getElementById('rowsList');
+      renderRow(list, r);
+      const det = document.getElementById('details_' + row);
+      const item = det && det.closest('.rowItem');
+      if (item) {
+        list.insertBefore(item, list.firstChild);
+        item.classList.add('open');
+      }
+      rowsTotal++;
+      rowsLoaded++;
+      document.getElementById('rowsMsg').textContent = 'Показано ' + rowsLoaded + ' из ' + rowsTotal + ' — ' +
+        [val('selRes'), val('selPs'), val('selTp')].filter(Boolean).join(' › ');
+      snapAdd(r);
+    }
+    say('Задание создано ✓', 'ok');
+    setTimeout(closeNewTask, 900);
   }
 
   // когда сеть появилась — отправляем накопленное
