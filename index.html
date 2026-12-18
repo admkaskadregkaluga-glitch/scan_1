@@ -1815,7 +1815,9 @@
       '<label>№ Фидера</label><input type="text" id="nt_feeder" value="' + esc(p.feeder) + '" readonly>' +
       '<label>№ ТП</label><input type="text" id="nt_tp" value="' + esc(tp) + '" readonly>' +
 
-      '<label>Адрес абонента</label><textarea id="nt_addr" rows="2"></textarea>' +
+      '<label>Адрес абонента (выберите из списка этой ТП или введите свой)</label>' +
+      '<select id="nt_addrSel" onchange="ntPickAddr(this)"><option value="">Загрузка списка адресов…</option></select>' +
+      '<textarea id="nt_addr" rows="2" placeholder="Выбранный адрес можно отредактировать"></textarea>' +
       '<label>ФИО абонента</label><input type="text" id="nt_fio">' +
 
       '<label>СИП (шаг 0,5)</label><input type="number" step="0.5" id="nt_sip">' +
@@ -1837,7 +1839,58 @@
       '</div>';
     document.getElementById('newTaskBox').classList.add('open');
     document.getElementById('rowsList').classList.add('editMode'); // остальные записи на время скрыты
+    loadAddresses(res, psf, tp);
     document.getElementById('newTaskPanel').scrollIntoView({ block: 'start' });
+  }
+
+  // выбранный в списке адрес копируется в поле ниже, где его можно отредактировать
+  function ntPickAddr(sel) {
+    if (!sel.value) return;
+    const t = document.getElementById('nt_addr');
+    t.value = sel.value;
+    t.classList.remove('invalid');
+    t.focus();
+  }
+
+  // адреса других абонентов этой ТП: с сервера, а без интернета — из копии записей на телефоне
+  async function loadAddresses(res, psf, tp) {
+    const key = JSON.stringify([res, psf, tp]);
+    const sel = document.getElementById('nt_addrSel');
+    if (!sel) return;
+    sel.dataset.key = key;
+    let list = null;
+    if (navigator.onLine) {
+      try {
+        const text = await post({ kind: 'addresses', res: res, ps: psf, tp: tp });
+        if (text.indexOf('ERR: AUTH') === 0) { setAuth(false, text.slice(5)); return; }
+        if (text.indexOf('ERR:') !== 0) list = JSON.parse(text);
+      } catch (e) { list = null; }
+    }
+    if (!Array.isArray(list)) {
+      const nres = normKey(res), nps = normKey(psf), ntp = normKey(tp), seen = {};
+      list = [];
+      (await getLocalRows()).forEach(function(r) {
+        const a = String(r.a === undefined || r.a === null ? '' : r.a).trim();
+        if (!a || seen[a]) return;
+        if (normKey(r.c) !== nres || normKey(r.d + ' ' + r.e) !== nps || normKey(r.f) !== ntp) return;
+        seen[a] = true;
+        list.push(a);
+      });
+      list.sort(function(x, y) { return x.localeCompare(y, 'ru'); });
+    }
+    const cur = document.getElementById('nt_addrSel');
+    if (!cur || cur.dataset.key !== key) return; // форму успели закрыть или открыть для другой ТП
+    cur.innerHTML = '';
+    const first = document.createElement('option');
+    first.value = '';
+    first.textContent = list.length ? '— выберите адрес из списка (' + list.length + ') —' : 'Адресов на этой ТП пока нет — введите ниже';
+    cur.appendChild(first);
+    list.forEach(function(a) {
+      const o = document.createElement('option');
+      o.value = a;
+      o.textContent = a;
+      cur.appendChild(o);
+    });
   }
 
   function closeNewTask() {
