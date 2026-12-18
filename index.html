@@ -86,6 +86,9 @@
   .wbRow input.photoCnt { flex: 0 0 78px; width: 78px; text-align: center; }
   .invalid { border: 2px solid #c00 !important; }
 
+  .editPanel .inline select { flex: 1; min-width: 0; }
+  .editPanel .inline button.routeAdd { white-space: normal; background: #188038; }
+
   /* Обрезка фото чека */
   #cropBox { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
              z-index: 450; background: #000; flex-direction: column; }
@@ -908,6 +911,12 @@
   // --- Редактирование строки ---
   function openEdit(r) {
     const panel = document.getElementById('editPanel_' + r.n);
+    // при обеих галочках (E и F) — выбор части адреса и добавление её в «Маршрут» путевого
+    const routeBlock = (profile.records && profile.waybill)
+      ? '<label>Точка для маршрута (части адреса через запятую)</label>' +
+        '<div class="inline"><select id="e_route_' + r.n + '"></select>' +
+        '<button type="button" class="routeAdd" onclick="addToRoute(\'e_route_' + r.n + '\', \'saveStatus_' + r.n + '\')">Добавить в путевой</button></div>'
+      : '';
     panel.innerHTML =
       '<label>СИП (шаг 0,5)</label>' +
       '<input type="number" step="0.5" id="e_sip_' + r.n + '" value="' + esc(r.g) + '">' +
@@ -936,6 +945,7 @@
       '<label>Примечание</label>' +
       '<textarea id="e_note_' + r.n + '" rows="2">' + esc(r.l) + '</textarea>' +
 
+      routeBlock +
       '<label>Фото (количество справа)</label>' +
       '<div class="inline photos">' +
         '<button type="button" onclick="pickPhoto(' + r.n + ', \'cam\')">📷 Фото</button>' +
@@ -949,6 +959,7 @@
         '<button type="button" onclick="saveEdit(' + r.n + ')">Сохранить</button>' +
         '<button type="button" style="background:#888;" onclick="closeEdit(' + r.n + ')">Отмена</button>' +
       '</div>';
+    if (routeBlock) fillRoutePicker('e_route_' + r.n, r.a);
     const st = document.getElementById('rowStatus_' + r.n);
     if (st) st.textContent = '';
     panel.parentNode.classList.add('editing');
@@ -1817,6 +1828,7 @@
       el.value = '';
       el.classList.remove('invalid');
     });
+    document.getElementById('wbRoute').value = ''; // маршрут относится к одному путевому листу
     document.getElementById('wbPhotoMsg').textContent = '';
     wbPhotoKind = '';
     delete formPhotos['wb']; // фото чека ушло (или ждёт отправки вместе с путёвкой)
@@ -1855,7 +1867,12 @@
 
       '<label>Адрес абонента (выберите из списка этой ТП или введите свой)</label>' +
       '<select id="nt_addrSel" onchange="ntPickAddr(this)"><option value="">Загрузка списка адресов…</option></select>' +
-      '<textarea id="nt_addr" class="autogrow" rows="1" oninput="autoGrow(this)" placeholder="Выбранный адрес можно отредактировать"></textarea>' +
+      '<textarea id="nt_addr" class="autogrow" rows="1" oninput="autoGrow(this); ntAddrChanged()" placeholder="Выбранный адрес можно отредактировать"></textarea>' +
+      ((profile.records && profile.waybill)
+        ? '<label>Точка для маршрута (части адреса через запятую)</label>' +
+          '<div class="inline"><select id="nt_routeSel"></select>' +
+          '<button type="button" class="routeAdd" onclick="addToRoute(\'nt_routeSel\', \'nt_status\')">Добавить в путевой</button></div>'
+        : '') +
       '<label>ФИО абонента</label><input type="text" id="nt_fio">' +
 
       '<label>СИП (шаг 0,5)</label><input type="number" step="0.5" id="nt_sip">' +
@@ -2104,6 +2121,61 @@
     st.resolve(out);
   }
 
+  // ===== Адрес -> «Маршрут» путевого =====
+  const ROUTE_SEP = ' – '; // разделитель точек внутри поля «Маршрут»
+
+  // части адреса: разделитель — запятая
+  function addrParts(addr) {
+    const seen = {}, out = [];
+    String(addr === undefined || addr === null ? '' : addr).split(',').forEach(function(p) {
+      const t = p.trim();
+      if (t && !seen[t]) { seen[t] = true; out.push(t); }
+    });
+    return out;
+  }
+
+  // выпадающий список: весь адрес и каждая его часть через запятую
+  function fillRoutePicker(selId, addr) {
+    const sel = document.getElementById(selId);
+    if (!sel) return;
+    const keep = sel.value;
+    const parts = addrParts(addr);
+    sel.innerHTML = '';
+    const first = document.createElement('option');
+    first.value = '';
+    first.textContent = parts.length ? '— выберите точку —' : 'Нет адреса';
+    sel.appendChild(first);
+    const add = function(value, label) {
+      const o = document.createElement('option');
+      o.value = value;
+      o.textContent = label;
+      sel.appendChild(o);
+    };
+    if (parts.length > 1) add(String(addr).trim(), 'Весь адрес: ' + String(addr).trim());
+    parts.forEach(function(p) { add(p, p); });
+    if (keep) sel.value = keep;
+  }
+
+  function ntAddrChanged() {
+    fillRoutePicker('nt_routeSel', document.getElementById('nt_addr').value);
+  }
+
+  // выбранная точка дописывается в поле «Маршрут» формы «Путевые»
+  function addToRoute(selId, statusId) {
+    const sel = document.getElementById(selId);
+    const st = document.getElementById(statusId);
+    const say = function(text, kind) {
+      if (st) { st.textContent = text; st.className = 'saveStatus' + (kind ? ' ' + kind : ''); }
+    };
+    if (!sel || !sel.value) { say('Выберите точку из списка', 'err'); return; }
+    const route = document.getElementById('wbRoute');
+    if (!route) return;
+    const cur = route.value.trim();
+    if (cur.split(ROUTE_SEP).indexOf(sel.value) >= 0) { say('Эта точка уже есть в маршруте', 'err'); return; }
+    route.value = cur ? cur + ROUTE_SEP + sel.value : sel.value;
+    say('Добавлено в маршрут путевого: ' + route.value, 'ok');
+  }
+
   // выбранный в списке адрес копируется в поле ниже, где его можно отредактировать
   function ntPickAddr(sel) {
     if (!sel.value) return;
@@ -2111,6 +2183,7 @@
     t.value = sel.value;
     t.classList.remove('invalid');
     autoGrow(t);
+    ntAddrChanged();
     t.focus();
   }
 
