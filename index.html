@@ -2322,7 +2322,12 @@
     window.OneSignalDeferred = window.OneSignalDeferred || [];
     const base = location.pathname.replace(/[^/]*$/, ''); // папка приложения, например /scan_1/
     window.OneSignalDeferred.push(function(OneSignal) {
-      OneSignal.Notifications.addEventListener('permissionChange', updateNotifyLink);
+      // когда разрешение дано и подписка появилась — привязываем её к сотруднику
+      // (login до появления подписки оставляет подписку у «анонимного» пользователя)
+      OneSignal.Notifications.addEventListener('permissionChange', function() { updateNotifyLink(); pushLink(); });
+      OneSignal.User.PushSubscription.addEventListener('change', function(ev) {
+        if (ev && ev.current && ev.current.optedIn && !pushOptInLinked) { pushOptInLinked = true; pushLink(); }
+      });
       // используем наш service worker (sw.js), в него подключён код OneSignal
       return OneSignal.init({
         appId: ONESIGNAL_APP_ID,
@@ -2336,18 +2341,32 @@
     sc.defer = true;
     document.head.appendChild(sc);
   }
+  let pushName = '';           // фамилия текущего сотрудника
+  let pushOptInLinked = false; // привязка после появления подписки уже выполнена
+
+  // привязка подписки этого устройства к сотруднику (вызывается при входе, при выдаче разрешения и при появлении подписки)
+  function pushLink() {
+    if (!ONESIGNAL_APP_ID || !window.OneSignalDeferred || !pushName) return;
+    const id = pushUserId(pushName);
+    window.OneSignalDeferred.push(function(OneSignal) { OneSignal.login(id); });
+  }
   function pushLogin(name) {
-    if (!ONESIGNAL_APP_ID || !window.OneSignalDeferred) return;
-    window.OneSignalDeferred.push(function(OneSignal) { OneSignal.login(pushUserId(name)); });
+    if (pushName !== name) pushOptInLinked = false;
+    pushName = name;
+    pushLink();
   }
   function pushLogout() {
+    pushName = '';
+    pushOptInLinked = false;
     if (!ONESIGNAL_APP_ID || !window.OneSignalDeferred) return;
     window.OneSignalDeferred.push(function(OneSignal) { OneSignal.logout(); });
   }
   // разрешение просится по нажатию (на iPhone иначе нельзя)
   function pushEnable() {
     if (!ONESIGNAL_APP_ID || !window.OneSignalDeferred) return;
-    window.OneSignalDeferred.push(function(OneSignal) { OneSignal.Notifications.requestPermission(); });
+    window.OneSignalDeferred.push(function(OneSignal) {
+      Promise.resolve(OneSignal.Notifications.requestPermission()).then(pushLink, pushLink);
+    });
   }
   function updateNotifyLink() {
     const el = document.getElementById('notifyLink');
