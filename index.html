@@ -126,6 +126,7 @@
   #authMsg.ok { color: #188038; }
   #authMsg.err { color: #d93025; }
   #logoutLink { display: none; font-size: 14px; color: #1a73e8; }
+  #notifyLink { display: none; font-size: 14px; color: #1a73e8; margin-left: 12px; }
   button:disabled { opacity: .45; }
 
   /* Заставка при запуске */
@@ -172,6 +173,7 @@
     <button id="registerBtn" onclick="register()" style="background:#5f6368;">Зарегистрироваться</button>
     <div id="authMsg"></div>
     <a id="logoutLink" href="#" onclick="logout(); return false;">Сменить пользователя</a>
+    <a id="notifyLink" href="#" onclick="pushEnable(); return false;">🔔 Включить уведомления</a>
   </div>
 
   <div id="listsBox" style="display:none">
@@ -300,6 +302,7 @@
 <script>
   const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz4KiJWQ2BNRBY1CisOLys0KVd69wipnaWw3o4-TKgnf2adMblMi1iEtLpHcNA2G22vFA/exec';
   const SECRET_KEY = 'мой-секрет-123';
+  const ONESIGNAL_APP_ID = '88b42838-0d60-4db4-ab1c-cfe94b864197'; // App ID из OneSignal для push-уведомлений (пусто — уведомления выключены)
 
   const codeReader = new ZXing.BrowserMultiFormatReader();
   let scanning = false;
@@ -353,6 +356,7 @@
     document.getElementById('registerBtn').style.display = ok ? 'none' : '';
     document.getElementById('userName').readOnly = ok;
     document.getElementById('logoutLink').style.display = ok ? 'inline' : 'none';
+    updateNotifyLink();
     buildLists(val('selRes'), val('selPs'), val('selTp')); // списки активны только при доступе
     applyProfile();
     updateNewTaskBtn();
@@ -385,6 +389,7 @@
     localStorage.removeItem(LS_OK);
     localStorage.removeItem(LS_PROFILE);
     localStorage.removeItem(LS_WAYBILL);
+    pushLogout();
     profile = { fio: '', car: '', records: false, waybill: false };
     wbRaw = null;
     wbInfo = null;
@@ -421,6 +426,7 @@
         localStorage.setItem(LS_USER, user);
         localStorage.setItem(LS_PASS, pass);
         localStorage.setItem(LS_OK, '1');
+        pushLogin(user); // уведомления привязываются к фамилии сотрудника
         profile = parseProfile(answer); // права на блоки проверяются при каждой загрузке
         localStorage.setItem(LS_PROFILE, JSON.stringify(profile));
         setAuth(true, 'Доступ подтверждён ✓');
@@ -1043,6 +1049,7 @@
   async function saveEdit(n) {
     const p = {
       row: n,
+      savedDate: todayStr(), // дата сохранения (на телефоне) -> столбец N листа «Данные»
       sip:    document.getElementById('e_sip_' + n).value,
       tip:    document.getElementById('e_tip_' + n).value,
       code:   document.getElementById('e_code_' + n).value.trim(),
@@ -2252,7 +2259,8 @@
       addr: addrEl.value.trim(), fio: g('nt_fio').trim(),
       res: g('nt_res'), ps: g('nt_ps'), feeder: g('nt_feeder'), tp: g('nt_tp'),
       sip: g('nt_sip'), tip: g('nt_tip'), code: g('e_code_nt').trim(),
-      plomba: g('nt_plomba').trim(), geo: g('e_geo_nt').trim(), note: g('nt_note').trim()
+      plomba: g('nt_plomba').trim(), geo: g('e_geo_nt').trim(), note: g('nt_note').trim(),
+      savedDate: todayStr()
     };
     const entry = makeEntry('create', f);
     const buttons = document.getElementById('newTaskPanel').querySelectorAll('button');
@@ -2302,9 +2310,56 @@
     setTimeout(closeNewTask, 900);
   }
 
+  // ===== Push-уведомления (OneSignal) =====
+  // Привязка к сотруднику: идентификатор «u» + UTF-8 фамилии в шестнадцатеричном виде (так же строит его сервер)
+  function pushUserId(name) {
+    const norm = String(name || '').trim().toLowerCase().replace(/ё/g, 'е');
+    return 'u' + Array.from(new TextEncoder().encode(norm)).map(function(b) { return b.toString(16).padStart(2, '0'); }).join('');
+  }
+
+  function pushInit() {
+    if (!ONESIGNAL_APP_ID) return;
+    window.OneSignalDeferred = window.OneSignalDeferred || [];
+    const base = location.pathname.replace(/[^/]*$/, ''); // папка приложения, например /scan_1/
+    window.OneSignalDeferred.push(function(OneSignal) {
+      OneSignal.Notifications.addEventListener('permissionChange', updateNotifyLink);
+      // используем наш service worker (sw.js), в него подключён код OneSignal
+      return OneSignal.init({
+        appId: ONESIGNAL_APP_ID,
+        serviceWorkerPath: base.replace(/^\//, '') + 'sw.js',
+        serviceWorkerParam: { scope: base },
+        notifyButton: { enable: false }
+      });
+    });
+    const sc = document.createElement('script');
+    sc.src = 'https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js';
+    sc.defer = true;
+    document.head.appendChild(sc);
+  }
+  function pushLogin(name) {
+    if (!ONESIGNAL_APP_ID || !window.OneSignalDeferred) return;
+    window.OneSignalDeferred.push(function(OneSignal) { OneSignal.login(pushUserId(name)); });
+  }
+  function pushLogout() {
+    if (!ONESIGNAL_APP_ID || !window.OneSignalDeferred) return;
+    window.OneSignalDeferred.push(function(OneSignal) { OneSignal.logout(); });
+  }
+  // разрешение просится по нажатию (на iPhone иначе нельзя)
+  function pushEnable() {
+    if (!ONESIGNAL_APP_ID || !window.OneSignalDeferred) return;
+    window.OneSignalDeferred.push(function(OneSignal) { OneSignal.Notifications.requestPermission(); });
+  }
+  function updateNotifyLink() {
+    const el = document.getElementById('notifyLink');
+    if (!el) return;
+    const can = ONESIGNAL_APP_ID && authOk && ('Notification' in window) && Notification.permission === 'default';
+    el.style.display = can ? 'inline' : 'none';
+  }
+
   // когда сеть появилась — отправляем накопленное
   window.addEventListener('online', function() { flushQueue(); maybeSync(); });
 
+  pushInit();
   restoreLists();
   initAuth();
 
