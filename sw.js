@@ -1,4 +1,8 @@
-const CACHE = 'scanner-v36'; // менять при каждом обновлении index.html
+// Push-уведомления (OneSignal): их обработчики подключаются к этому же service worker.
+// Если не получилось загрузить (нет сети при установке), приложение работает как обычно.
+try { importScripts('https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.sw.js'); } catch (e) {}
+
+const CACHE = 'scanner-v39'; // менять при каждом обновлении index.html
 
 const ASSETS = [
   './',
