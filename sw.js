@@ -2,7 +2,7 @@
 // Если не получилось загрузить (нет сети при установке), приложение работает как обычно.
 try { importScripts('https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.sw.js'); } catch (e) {}
 
-const CACHE = 'scanner-v41'; // менять при каждом обновлении index.html
+const CACHE = 'scanner-v45'; // менять при каждом обновлении index.html
 
 const ASSETS = [
   './',
@@ -39,6 +39,13 @@ self.addEventListener('fetch', e => {
   // POST и запросы в Apps Script не трогаем — отправку и очередь ведёт страница
   if (req.method !== 'GET') return;
   if (req.url.includes('script.google.com')) return;
+
+  // Кэшируем только свои файлы и библиотеки с CDN. Чужие запросы (API «Аршина», OneSignal и т.п.)
+  // не перехватываем: иначе в кэше застряли бы устаревшие ответы.
+  const u = new URL(req.url);
+  const own = u.origin === self.location.origin;
+  const lib = /^(unpkg\.com|cdn\.jsdelivr\.net|cdn\.onesignal\.com)$/.test(u.hostname);
+  if (!own && !lib) return;
 
   // Сначала кеш, потом сеть (с обновлением кеша в фоне)
   e.respondWith(
