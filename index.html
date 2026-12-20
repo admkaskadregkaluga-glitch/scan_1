@@ -216,7 +216,7 @@
         <div id="wbDateMsg" class="wbErr"></div>
 
         <label class="wbLabel">Маршрут</label>
-        <input type="text" id="wbRoute" class="wbField" list="wbRoutes" autocomplete="off" placeholder="Выберите или введите">
+        <input type="text" id="wbRoute" class="wbField" list="wbRoutes" autocomplete="off" placeholder="Выберите или введите" oninput="wbRouteSave()">
         <datalist id="wbRoutes"></datalist>
 
         <label class="wbLabel">Заправлено с карты, л.</label>
@@ -394,6 +394,8 @@
     profile = { fio: '', car: '', records: false, waybill: false };
     wbRaw = null;
     wbInfo = null;
+    document.getElementById('wbRoute').value = '';
+    wbRouteSave();
     document.getElementById('userName').value = '';
     document.getElementById('userPass').value = '';
     document.getElementById('userInfo').value = '';
@@ -432,7 +434,8 @@
         localStorage.setItem(LS_PROFILE, JSON.stringify(profile));
         setAuth(true, 'Доступ подтверждён ✓');
         flushQueue();
-        if (profile.records) { loadLists(); maybeSync(); }
+        if (profile.records) { loadLists(); loadTech(); maybeSync(); }
+        if (profile.waybill) loadWaybill(); // данные по автомобилю загружаются сразу при входе
       } else {
         session = null;
         // заявка принята, ждём галочку администратора: запоминаем ввод,
@@ -527,6 +530,30 @@
     buildLists(sel.res || '', sel.ps || '', sel.tp || '');
   }
 
+  // ===== «Техническое решение»: список из листа «Справочник» (A2:A) =====
+  const LS_TECH = 'techList';
+  let techList = [];
+  try { techList = JSON.parse(localStorage.getItem(LS_TECH) || '[]'); } catch (e) { techList = []; }
+
+  async function loadTech() {
+    try {
+      const text = await post({ kind: 'refs' });
+      if (text.indexOf('ERR:') === 0) return;
+      const list = JSON.parse(text);
+      if (Array.isArray(list)) { techList = list; localStorage.setItem(LS_TECH, text); }
+    } catch (e) { /* нет сети — остаётся сохранённый список */ }
+  }
+
+  // выпадающий список; значение, которого уже нет в справочнике, остаётся выбранным
+  function techSelectHtml(id, cur) {
+    const c = String(cur === undefined || cur === null ? '' : cur).trim();
+    const list = techList.slice();
+    if (c && list.indexOf(c) < 0) list.unshift(c);
+    return '<select id="' + id + '"><option value="">— не выбрано —</option>' +
+      list.map(function(v) { return '<option value="' + esc(v) + '"' + (v === c ? ' selected' : '') + '>' + esc(v) + '</option>'; }).join('') +
+      '</select>';
+  }
+
   async function loadLists() {
     try {
       const text = await post({ kind: 'lists' });
@@ -585,6 +612,7 @@
         const sent = q.shift();
         writeQueue(q);
         if (sent && sent.photoId) photoDel(sent.photoId).then(refreshPhotoBadges).catch(function() {});
+        if (sent && sent.kind === 'waybillSave' && profile.waybill) loadWaybill(); // листы из очереди ушли — обновляем данные
         if (sent && sent.kind === 'edit') markRowSent(sent.row);
         setStatus('Отправлено ✅' + (q.length ? ' (в очереди ещё: ' + q.length + ')' : ''));
         if (q.length) flushQueue();
@@ -699,9 +727,9 @@
 
   // --- Список записей ---
   // детали записи: столбцы B–L
-  const DETAIL_KEYS = ['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm'];
+  const DETAIL_KEYS = ['b', 'c', 'd', 'e', 'f', 't', 'g', 'h', 'i', 'j', 'k', 'l', 'm'];
   const ROW_LABELS = ['B (ФИО)', 'C (РЭС)', 'D (ПС)', 'E (№ Фидера)', 'F (№ ТП)',
-    'G (СИП)', 'H (Тип)', 'I (Штрихкод)', 'J (Пломба)', 'K (Геолокация)', 'L (Примечание)', 'M (Фото)'];
+    'G (Техническое решение)', 'H (СИП)', 'I (Тип)', 'J (Штрихкод)', 'K (Пломба)', 'L (Геолокация)', 'M (Примечание)', 'N (Фото)'];
 
   function fillDetails(box, r) {
     box.innerHTML = '';
@@ -734,7 +762,7 @@
 
   // запись считается заполненной, если в любом из столбцов G–L есть значение
   function isFilled(r) {
-    return ['g', 'h', 'i', 'j', 'k', 'l'].some(function(k) {
+    return ['t', 'g', 'h', 'i', 'j', 'k', 'l'].some(function(k) {
       return r[k] !== undefined && r[k] !== null && String(r[k]).trim() !== '';
     });
   }
@@ -898,7 +926,10 @@
     readQueue().forEach(function(e) { if (e.kind === 'edit') pendingEdits[e.row] = e; });
     data.rows.forEach(function(r) {
       const e = pendingEdits[r.n];
-      if (e) { r.g = e.sip; r.h = e.tip; r.i = e.code; r.j = e.plomba; r.k = e.geo; r.l = e.note; }
+      if (e) {
+        if (e.tech !== undefined) r.t = e.tech;
+        r.g = e.sip; r.h = e.tip; r.i = e.code; r.j = e.plomba; r.k = e.geo; r.l = e.note;
+      }
       renderRow(list, r);
     });
     rowsLoaded += data.rows.length;
@@ -925,6 +956,8 @@
         '<button type="button" class="routeAdd" onclick="addToRoute(\'e_route_' + r.n + '\', \'saveStatus_' + r.n + '\')">Добавить в путевой</button></div>'
       : '';
     panel.innerHTML =
+      '<label>Техническое решение</label>' + techSelectHtml('e_tech_' + r.n, r.t) +
+
       '<label>СИП (шаг 0,5)</label>' +
       '<input type="number" step="0.5" id="e_sip_' + r.n + '" value="' + esc(r.g) + '">' +
 
@@ -1013,10 +1046,11 @@
   function applyEditLocally(n, p, text, pending, closeDelay) {
     const r = rowsCache[n];
     if (r) {
+      r.t = p.tech;
       r.g = p.sip;    r.h = p.tip;  r.i = p.code;
       r.j = p.plomba; r.k = p.geo;  r.l = p.note;
     }
-    snapPatch(n, { g: p.sip, h: p.tip, i: p.code, j: p.plomba, k: p.geo, l: p.note });
+    snapPatch(n, { t: p.tech, g: p.sip, h: p.tip, i: p.code, j: p.plomba, k: p.geo, l: p.note });
     if (closeDelay) setTimeout(function() { closeEdit(n); }, closeDelay);
     else closeEdit(n);
     const det = document.getElementById('details_' + n);
@@ -1050,7 +1084,8 @@
   async function saveEdit(n) {
     const p = {
       row: n,
-      savedDate: todayStr(), // дата сохранения (на телефоне) -> столбец N листа «Данные»
+      savedDate: todayStr(), // дата сохранения (на телефоне) -> столбец O листа «Данные»
+      tech:   document.getElementById('e_tech_' + n).value,
       sip:    document.getElementById('e_sip_' + n).value,
       tip:    document.getElementById('e_tip_' + n).value,
       code:   document.getElementById('e_code_' + n).value.trim(),
@@ -1383,6 +1418,7 @@
 
   // ===== Офлайн-данные: копия записей на телефоне (IndexedDB), чтобы список и поиск работали без интернета =====
   const SYNC_MAX_AGE = 6 * 3600 * 1000; // автообновление копии, если ей больше 6 часов
+  const SNAP_VER = 2;                   // версия раскладки столбцов (добавлено «Техническое решение»)
   let localRows = null;                 // копия в памяти на время работы приложения
   let syncing = false;
 
@@ -1461,7 +1497,7 @@
     const matched = all.filter(function(r) {
       if (!r._k) {
         r._k = [normKey(r.c), normKey(r.d + ' ' + r.e), normKey(r.f),
-                normKey([r.a, r.b, r.c, r.d, r.e, r.f, r.g, r.h, r.i, r.j, r.k, r.l].join(' '))];
+                normKey([r.a, r.b, r.c, r.d, r.e, r.f, r.t, r.g, r.h, r.i, r.j, r.k, r.l].join(' '))];
       }
       if (nRes && r._k[0] !== nRes) return false;
       if (nPs && r._k[1] !== nPs) return false;
@@ -1509,6 +1545,7 @@
       }
       await snapReplace(all);
       await metaSet('lastSync', Date.now());
+      await metaSet('snapVer', SNAP_VER);
       localRows = null;
       ok = true;
     } catch (e) {
@@ -1522,7 +1559,8 @@
   async function maybeSync() {
     try {
       const ts = await metaGet('lastSync');
-      if (!ts || Date.now() - ts > SYNC_MAX_AGE) syncRows();
+      const ver = await metaGet('snapVer');
+      if (!ts || ver !== SNAP_VER || Date.now() - ts > SYNC_MAX_AGE) syncRows();
     } catch (e) { syncRows(); }
   }
 
@@ -1561,7 +1599,8 @@
   function openWaybill() {
     if (!authOk || !profile.waybill) return;
     document.getElementById('waybillBox').style.display = 'block';
-    loadWaybill();
+    // данные уже загружены при входе; заново — только если их ещё нет
+    if (wbRaw) wbRender(); else loadWaybill();
   }
   function closeWaybill() {
     document.getElementById('waybillBox').style.display = 'none';
@@ -1827,6 +1866,7 @@
     msg.className = 'wbOk';
     msg.textContent = blob ? 'Путевой лист и фото чека сохранены ✓' : 'Путевой лист сохранён ✓';
     wbAfterSave();
+    loadWaybill(); // маршруты и остатки обновляются по ходу работы
   }
 
   // после сохранения очищаем поля заправки и километража, остальное пересчитываем
@@ -1837,6 +1877,7 @@
       el.classList.remove('invalid');
     });
     document.getElementById('wbRoute').value = ''; // маршрут относится к одному путевому листу
+    wbRouteSave();
     document.getElementById('wbPhotoMsg').textContent = '';
     wbPhotoKind = '';
     delete formPhotos['wb']; // фото чека ушло (или ждёт отправки вместе с путёвкой)
@@ -1883,6 +1924,7 @@
         : '') +
       '<label>ФИО абонента</label><input type="text" id="nt_fio">' +
 
+      '<label>Техническое решение</label>' + techSelectHtml('nt_tech', '') +
       '<label>СИП (шаг 0,5)</label><input type="number" step="0.5" id="nt_sip">' +
       '<label>Тип</label><select id="nt_tip"><option value=""></option>' +
         '<option value="СИП">СИП</option><option value="Голый">Голый</option></select>' +
@@ -2168,6 +2210,15 @@
     fillRoutePicker('nt_routeSel', document.getElementById('nt_addr').value);
   }
 
+  // маршрут накапливается в течение работы (кнопка «Добавить в путевой» в записях) и не теряется при перезапуске приложения
+  const LS_ROUTE = 'wbRouteDraft';
+  function wbRouteSave() {
+    try { localStorage.setItem(LS_ROUTE, document.getElementById('wbRoute').value); } catch (e) {}
+  }
+  function wbRouteRestore() {
+    try { document.getElementById('wbRoute').value = localStorage.getItem(LS_ROUTE) || ''; } catch (e) {}
+  }
+
   // выбранная точка дописывается в поле «Маршрут» формы «Путевые»
   function addToRoute(selId, statusId) {
     const sel = document.getElementById(selId);
@@ -2181,6 +2232,7 @@
     const cur = route.value.trim();
     if (cur.split(ROUTE_SEP).indexOf(sel.value) >= 0) { say('Эта точка уже есть в маршруте', 'err'); return; }
     route.value = cur ? cur + ROUTE_SEP + sel.value : sel.value;
+    wbRouteSave();
     say('Добавлено в маршрут путевого: ' + route.value, 'ok');
   }
 
@@ -2259,7 +2311,7 @@
     const f = {
       addr: addrEl.value.trim(), fio: g('nt_fio').trim(),
       res: g('nt_res'), ps: g('nt_ps'), feeder: g('nt_feeder'), tp: g('nt_tp'),
-      sip: g('nt_sip'), tip: g('nt_tip'), code: g('e_code_nt').trim(),
+      tech: g('nt_tech'), sip: g('nt_sip'), tip: g('nt_tip'), code: g('e_code_nt').trim(),
       plomba: g('nt_plomba').trim(), geo: g('e_geo_nt').trim(), note: g('nt_note').trim(),
       savedDate: todayStr()
     };
@@ -2292,7 +2344,7 @@
     const row = parseInt(answer.slice(2), 10);
     if (row) {
       const r = { n: row, a: f.addr, b: f.fio, c: f.res, d: f.ps, e: f.feeder, f: f.tp,
-                  g: f.sip, h: f.tip, i: f.code, j: f.plomba, k: f.geo, l: f.note, m: '' };
+                  t: f.tech, g: f.sip, h: f.tip, i: f.code, j: f.plomba, k: f.geo, l: f.note, m: '' };
       const list = document.getElementById('rowsList');
       renderRow(list, r);
       const det = document.getElementById('details_' + row);
@@ -2414,9 +2466,10 @@
   }
 
   // когда сеть появилась — отправляем накопленное
-  window.addEventListener('online', function() { flushQueue(); maybeSync(); });
+  window.addEventListener('online', function() { flushQueue(); if (profile.records) maybeSync(); if (profile.waybill) loadWaybill(); });
 
   pushInit();
+  wbRouteRestore();
   restoreLists();
   initAuth();
 
